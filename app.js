@@ -1,11 +1,11 @@
 /**
- * バルバワークス 業務数値管理システム v2.1 — フロントエンド (app.js)
+ * バルバワークス 業務数値管理システム v2.3 — フロントエンド (app.js)
  *
  * 【最初に設定する場所】
  * 下の DEFAULT_GAS_API_URL に、Google Apps Script をウェブアプリとしてデプロイした際の
  * URL（末尾が /exec のもの）を貼り付けて GitHub Pages にアップロードしてください。
  */
-const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxtWUMQ5bIvtoVZhckh_6CAThqUPLY9CjqcnYeQNy4x6a6c30Pg6l6h5dv7MSeJUd2Z/exec';
+const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbza1UsQbBQRwscPFGODqYYO5sAhL21JkmW_O-1sNrpiCkp2LrhVQPBIyJgWoFZM_0xW/exec';
 
 const STORAGE_KEYS = {
   API_URL: 'balba_kpi_v2_api_url',
@@ -130,6 +130,7 @@ const state = {
   inputActuals: [],
   inputTargets: [],
   inputCallEvents: [],
+  inputWeekCallSummary: null,
 
   // 目標設定状態
   targetPeriod: 'week', // week | month
@@ -296,11 +297,35 @@ function getEventStatusBadge(ev, refDate) {
   return '';
 }
 
-function isEventRelevantForDay(ev, dateStr, ymStr) {
-  if (ev.targetMonth === ymStr) return true;
-  if (ev.eventDate && ev.eventDate.slice(0, 7) === ymStr) return true;
-  if (ev.callStartDate && ev.eventDate && dateStr >= ev.callStartDate && dateStr <= ev.eventDate) return true;
-  if (ev.callStartDate && ev.callEndDate && dateStr >= ev.callStartDate && dateStr <= ev.callEndDate) return true;
+function isEventInCallPeriod(ev, dateStr) {
+  if (!dateStr) return false;
+  const start = String(ev.callStartDate || '').trim();
+  const end = String(ev.callEndDate || '').trim();
+  if (start && end) {
+    return dateStr >= start && dateStr <= end;
+  }
+  if (start && !end) {
+    return dateStr >= start && (!ev.eventDate || dateStr <= ev.eventDate);
+  }
+  if (!start && end) {
+    return dateStr <= end;
+  }
+  return false;
+}
+
+function isEventCallPeriodOverlapsRange(ev, startYmd, endYmd) {
+  const start = String(ev.callStartDate || '').trim();
+  const end = String(ev.callEndDate || '').trim();
+  if (start && end) {
+    return start <= endYmd && end >= startYmd;
+  }
+  if (start && !end) {
+    const effEnd = ev.eventDate || '9999-12-31';
+    return start <= endYmd && effEnd >= startYmd;
+  }
+  if (!start && end) {
+    return end >= startYmd;
+  }
   return false;
 }
 
@@ -310,9 +335,7 @@ function isEventHeldInRange(ev, startYmd, endYmd) {
 
 function isEventActiveInRange(ev, startYmd, endYmd) {
   if (isEventHeldInRange(ev, startYmd, endYmd)) return true;
-  const s = ev.callStartDate || ev.eventDate;
-  const e = ev.eventDate || ev.callEndDate || ev.callStartDate;
-  if (s && e && s <= endYmd && e >= startYmd) return true;
+  if (isEventCallPeriodOverlapsRange(ev, startYmd, endYmd)) return true;
   return false;
 }
 
@@ -474,7 +497,7 @@ function initLoginScreen() {
     try {
       const res = await apiCall('bootstrap');
       state.config = res.config;
-      state.items = (res.items || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+      state.items = ensureVirtualItems((res.items || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order)));
       state.targets = (res.targets || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
 
       localStorage.setItem(STORAGE_KEYS.API_URL, inputUrl);
@@ -500,7 +523,7 @@ function initLoginScreen() {
     apiCall('bootstrap')
       .then(res => {
         state.config = res.config;
-        state.items = (res.items || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+        state.items = ensureVirtualItems((res.items || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order)));
         state.targets = (res.targets || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
         enterApp();
       })
@@ -760,6 +783,7 @@ async function loadInputTab() {
     state.inputActuals = res.actuals || [];
     state.inputTargets = res.targets || [];
     state.inputCallEvents = res.callEvents || [];
+    state.inputWeekCallSummary = res.weekCallSummary || null;
     renderInputForm();
     document.getElementById('inputSaveStatus').textContent = '読み込み完了';
   } catch (err) {
@@ -767,6 +791,41 @@ async function loadInputTab() {
   } finally {
     hideLoading();
   }
+}
+
+function ensureVirtualItems(items) {
+  const list = Array.isArray(items) ? items.slice() : [];
+  const hasWeekSum = list.some(it => it.item_id === 'call_week_summary');
+  if (!hasWeekSum) {
+    // 旧マスタ(v2.1/v2.2)互換: call_result の直後に仮想項目として自動挿入
+    const idx = list.findIndex(it => it.item_id === 'call_result');
+    const virtualItem = {
+      item_id: 'call_week_summary',
+      sort_order: idx >= 0 ? Number(list[idx].sort_order) + 0.5 : 7,
+      category: '行コール',
+      item_name: '週次行コールまとめ',
+      input_type: 'call_week_summary',
+      unit: '人',
+      scope_store: true,
+      scope_staff: true,
+      in_day: false,
+      in_week: true,
+      in_month: false,
+      show_day: false,
+      show_week: true,
+      show_month: true,
+      agg_week: 'call_week_summary',
+      agg_month: 'call_week_summary',
+      web_target: false,
+      note: '週記入（自動集計）。その週(金〜木)の行コール実施人数のスタッフ毎積算とイベント毎の最終人数を表示'
+    };
+    if (idx >= 0) {
+      list.splice(idx + 1, 0, virtualItem);
+    } else {
+      list.push(virtualItem);
+    }
+  }
+  return list;
 }
 
 function getVisibleItemsForInput() {
@@ -807,14 +866,29 @@ function buildTargetAboveHtml(category) {
     const recList = wRecs.length ? wRecs : mRecs;
     const pLabel = wRecs.length ? '週目標' : (mRecs.length ? '月目標' : '');
 
-    // 行コール結果人数は前後月を含む callEvents を表示
+    // 行コール結果人数：日次は行コール開始日〜締切日の期間内イベントのみ表示
     if (tDef.ui_type === 'call_event_targets' || tDef.target_id === 't_call_result') {
-      const targetEvs = state.inputCallEvents.filter(ev => !ev.isManual);
+      const allTargetEvs = state.inputCallEvents.filter(ev => !ev.isManual);
+      let targetEvs = [];
+      let labelTxt = '[月目標] 本日の行コール対象イベント';
+      if (state.inputPeriod === 'day') {
+        targetEvs = allTargetEvs.filter(ev => isEventInCallPeriod(ev, state.inputDate));
+      } else if (state.inputPeriod === 'week') {
+        const weekEnd = addDays(state.inputWeekKey, 6);
+        targetEvs = allTargetEvs.filter(ev => isEventActiveInRange(ev, state.inputWeekKey, weekEnd));
+        labelTxt = '[月目標] 今週の行コール・開催対象イベント';
+      } else {
+        targetEvs = allTargetEvs.filter(ev =>
+          ev.targetMonth === state.inputMonth ||
+          isEventCallPeriodOverlapsRange(ev, `${state.inputMonth}-01`, `${state.inputMonth}-31`)
+        );
+        labelTxt = '[月目標] 今月の行コール対象イベント';
+      }
       if (targetEvs.length) {
         const refD = state.inputPeriod === 'day' ? state.inputDate : addDays(state.inputWeekKey, 6);
         const totT = targetEvs.reduce((s, ev) => s + (Number(ev.targetCount) || 0), 0);
         lines.push(`
-          <div><strong>[月目標] 行コール対象イベント予定</strong>（計 ${targetEvs.length}件 ／ 目標合計 <strong>${fmtNum(totT)}人</strong>）</div>
+          <div><strong>${labelTxt}</strong>（計 ${targetEvs.length}件 ／ 目標合計 <strong>${fmtNum(totT)}人</strong>）</div>
           ${buildCallEventsScheduleChipsHtml(targetEvs, refD)}
         `);
       }
@@ -858,13 +932,14 @@ function buildTargetAboveHtml(category) {
     if (targetEvs.length) {
       const weekEnd = addDays(state.inputWeekKey, 6);
       const relevant = state.inputPeriod === 'week'
-        ? targetEvs.filter(ev => isEventActiveInRange(ev, state.inputWeekKey, weekEnd) || ev.targetMonth === state.inputMonth)
-        : targetEvs.filter(ev => isEventRelevantForDay(ev, state.inputDate, state.inputMonth));
-      const showEvs = relevant.length ? relevant : targetEvs;
-      lines.push(`
-        <div><strong>[月目標連携] イベント＆行コールスケジュール</strong></div>
-        ${buildCallEventsScheduleChipsHtml(showEvs, state.inputDate)}
-      `);
+        ? targetEvs.filter(ev => isEventActiveInRange(ev, state.inputWeekKey, weekEnd))
+        : targetEvs.filter(ev => isEventInCallPeriod(ev, state.inputDate) || ev.eventDate === state.inputDate);
+      if (relevant.length) {
+        lines.push(`
+          <div><strong>[月目標連携] 該当期間のイベント＆行コール予定</strong></div>
+          ${buildCallEventsScheduleChipsHtml(relevant, state.inputDate)}
+        `);
+      }
     }
   }
 
@@ -933,9 +1008,9 @@ function renderCallEventResultsBlock(it) {
   const savedRows = parseJsonSafe(savedRec && savedRec.detail_value, []);
   const savedArr = Array.isArray(savedRows) ? savedRows : [];
 
-  // 当月目標またはコール期間中のイベントを月目標から抽出
+  // 対象日が「行コール開始日〜行コール締切日」に含まれるイベントのみを月目標から抽出
   const targetEvents = state.inputCallEvents.filter(ev =>
-    !ev.isManual && isEventRelevantForDay(ev, state.inputDate, state.inputMonth)
+    !ev.isManual && isEventInCallPeriod(ev, state.inputDate)
   );
 
   // 月目標イベントと当日保存済みデータをマージ
@@ -985,7 +1060,7 @@ function renderCallEventResultsBlock(it) {
 
   const cardsHtml = merged.length
     ? merged.map(ev => renderCallEventRowCard(ev)).join('')
-    : `<div class="empty-note">今月・対象期間中のイベント目標がまだ登録されていません。「目標設定（月次）」の「行コール結果人数」でイベントを登録するとここに自動表示されます。</div>`;
+    : `<div class="empty-note">この日（${escHtml(state.inputDate)}）が「行コール開始日〜行コール締切日」に含まれるイベントはありません。「目標設定（月次）」の「行コール結果人数」で開始日・締切日を設定すると、その期間中ここに自動表示されます。</div>`;
 
   return `
     <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="call_event_results">
@@ -1093,6 +1168,19 @@ function renderCallEventRowCard(ev) {
   `;
 }
 
+function calcAttendanceBadgeText(actualVal, expectedVal) {
+  const hasActual = actualVal !== '' && actualVal !== null && actualVal !== undefined && !isNaN(Number(actualVal));
+  const hasExp = expectedVal !== '' && expectedVal !== null && expectedVal !== undefined && !isNaN(Number(expectedVal));
+  if (!hasActual) return '実参加 未記入';
+  if (!hasExp) return '予定 未記録';
+  const a = Number(actualVal);
+  const e = Number(expectedVal);
+  const diff = a - e;
+  const diffStr = diff > 0 ? `+${diff}人` : `${diff}人`;
+  const rateStr = e > 0 ? `${Math.round((a / e) * 100)}%` : '-';
+  return `予定比 ${diffStr}（出席率 ${rateStr}）`;
+}
+
 function renderEventWeekParticipantsBlock(it) {
   const noteHtml = it.note ? `<span class="item-note">${escHtml(it.note)}</span>` : '';
   const weekStart = state.inputWeekKey;
@@ -1102,7 +1190,7 @@ function renderEventWeekParticipantsBlock(it) {
   const savedArr = parseJsonSafe(savedRec && savedRec.detail_value, []);
   const savedList = Array.isArray(savedArr) ? savedArr : [];
 
-  // その週（金〜木）に開催日があるイベントを自動抽出
+  // その週（金〜木）に開催日があるイベントを抽出
   const heldEvents = state.inputCallEvents.filter(ev => isEventHeldInRange(ev, weekStart, weekEnd));
 
   const merged = [];
@@ -1111,11 +1199,15 @@ function renderEventWeekParticipantsBlock(it) {
   heldEvents.forEach(ev => {
     const found = savedList.find(r => (r.eventKey && r.eventKey === ev.eventKey) || r.name === ev.name);
     usedKeys.add(ev.eventKey);
-    // 未保存なら行コール最終結果をそのまま自動反映！
-    const initialPart = (found && found.participants !== undefined && found.participants !== '')
+    // 参加予定人数＝行コール最終結果（最新記録があればそれを優先表示）
+    const expectedCount = ev.latestResult !== ''
+      ? Number(ev.latestResult)
+      : (found && found.expectedCount !== undefined && found.expectedCount !== '' ? Number(found.expectedCount) : '');
+    const callFinalDate = ev.latestDate || (found ? (found.callFinalDate || '') : '');
+    // 実際に来た人数＝ユーザーが明示的に入力した値のみ復元（予定人数を勝手に入れない）
+    const actualPart = (found && found.participants !== undefined && found.participants !== null && found.participants !== '')
       ? found.participants
-      : (ev.latestResult !== '' ? ev.latestResult : '');
-    const autoSynced = !(found && found.participants !== undefined && found.participants !== '') && ev.latestResult !== '';
+      : '';
 
     merged.push({
       eventKey: ev.eventKey,
@@ -1124,37 +1216,40 @@ function renderEventWeekParticipantsBlock(it) {
       callStartDate: ev.callStartDate,
       callEndDate: ev.callEndDate,
       targetCount: ev.targetCount,
-      callFinalCount: ev.latestResult,
-      callFinalDate: ev.latestDate,
-      participants: initialPart,
-      autoSynced,
+      expectedCount: expectedCount,
+      callFinalDate: callFinalDate,
+      participants: actualPart,
       memo: found ? (found.memo || '') : '',
       isManual: false
     });
   });
 
-  // 週次記入で手動追加されたイベントがあれば復元
+  // 週次記入で手動追加された予定外イベントを復元
   savedList.forEach(r => {
     const k = r.eventKey || buildEventKey(r.name, r.eventDate);
     if (!usedKeys.has(k) && String(r.name || '').trim()) {
+      const exp = (r.expectedCount !== undefined && r.expectedCount !== '')
+        ? r.expectedCount
+        : (r.callFinalCount !== undefined && r.callFinalCount !== '' ? r.callFinalCount : '');
       merged.push({
         eventKey: k,
         name: r.name,
         eventDate: r.eventDate || '',
         targetCount: r.targetCount !== undefined ? r.targetCount : '',
-        callFinalCount: r.callFinalCount !== undefined ? r.callFinalCount : '',
+        expectedCount: exp,
         callFinalDate: r.callFinalDate || '',
-        participants: r.participants !== undefined ? r.participants : '',
-        autoSynced: false,
+        participants: (r.participants !== undefined && r.participants !== null) ? r.participants : '',
         memo: r.memo || '',
         isManual: true
       });
     }
   });
 
-  const totalPart = merged.reduce((s, r) => s + (r.participants !== '' ? (Number(r.participants) || 0) : 0), 0);
+  const totalExpected = merged.reduce((s, r) => s + (r.expectedCount !== '' ? (Number(r.expectedCount) || 0) : 0), 0);
+  const actualRows = merged.filter(r => r.participants !== '' && r.participants !== null && r.participants !== undefined);
+  const totalActual = actualRows.reduce((s, r) => s + (Number(r.participants) || 0), 0);
 
-  // 次週以降開催予定・コール進行中のイベントも参考表示
+  // 次週以降に開催予定のイベントを参考表示
   const upcoming = state.inputCallEvents.filter(ev =>
     !ev.isManual && !isEventHeldInRange(ev, weekStart, weekEnd) && ev.eventDate && ev.eventDate > weekEnd
   );
@@ -1170,17 +1265,20 @@ function renderEventWeekParticipantsBlock(it) {
     </div>
   ` : '';
 
+  const rateText = (actualRows.length && totalExpected > 0)
+    ? `（出席率 ${Math.round((totalActual / totalExpected) * 100)}%）`
+    : '';
+
   return `
     <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="event_week_participants">
       <div class="item-head">
         <div>
-          <div class="item-label">${escHtml(it.item_name)}（該当週開催イベント・行コール最終結果 自動反映）</div>
+          <div class="item-label">${escHtml(it.item_name)}（行コール最終結果＝参加予定 ／ 実際に来た人数）</div>
           ${noteHtml}
         </div>
-        <div class="auto-sum-bar">
-          <span>今週参加人数合計：</span>
-          <span class="auto-sum-val js-wep-total">${fmtNum(totalPart)}</span>
-          <span>人</span>
+        <div class="auto-sum-bar js-wep-sum-bar">
+          <span>参加予定合計：<strong class="js-wep-exp-total">${fmtNum(totalExpected)}</strong>人</span>
+          <span>／ 実参加合計：<span class="auto-sum-val js-wep-total">${actualRows.length ? fmtNum(totalActual) : '-'}</span>人<span class="js-wep-rate-total">${rateText}</span></span>
         </div>
       </div>
       <div class="rows-list js-wep-list">
@@ -1210,11 +1308,15 @@ function renderWeekEventParticipantCard(ev) {
             <input type="date" class="js-wep-date" value="${escHtml(ev.eventDate)}" />
           </div>
           <div class="field-cell">
-            <label>参加人数（人）</label>
-            <input type="number" min="0" inputmode="numeric" class="js-wep-count" value="${escHtml(ev.participants)}" placeholder="0" />
+            <label>参加予定人数（人）</label>
+            <input type="number" min="0" inputmode="numeric" class="js-wep-expected" value="${escHtml(ev.expectedCount)}" placeholder="0" />
+          </div>
+          <div class="field-cell">
+            <label>実際に来た人数（人）</label>
+            <input type="number" min="0" inputmode="numeric" class="js-wep-count" value="${escHtml(ev.participants)}" placeholder="実参加を入力" />
           </div>
           <div class="field-cell field-wide">
-            <label>備考</label>
+            <label>備考（飛び入り・欠席等）</label>
             <input type="text" class="js-wep-memo" value="${escHtml(ev.memo)}" placeholder="備考" />
           </div>
         </div>
@@ -1222,9 +1324,11 @@ function renderWeekEventParticipantCard(ev) {
     `;
   }
 
-  const finalStr = ev.callFinalCount !== ''
-    ? `<strong>${fmtNum(ev.callFinalCount)}人</strong>（最終記録：${escHtml(fmtShortDate(ev.callFinalDate))}）`
+  const hasExp = ev.expectedCount !== '' && ev.expectedCount !== null && ev.expectedCount !== undefined;
+  const expText = hasExp
+    ? `<strong>${fmtNum(ev.expectedCount)}人</strong>${ev.callFinalDate ? `（最終記録：${escHtml(fmtShortDate(ev.callFinalDate))}）` : ''}`
     : '日次行コール結果 未記録';
+  const diffLabel = calcAttendanceBadgeText(ev.participants, ev.expectedCount);
 
   return `
     <div class="event-call-card js-wep-row"
@@ -1233,33 +1337,231 @@ function renderWeekEventParticipantCard(ev) {
          data-name="${escHtml(ev.name)}"
          data-event-date="${escHtml(ev.eventDate)}"
          data-target-count="${escHtml(ev.targetCount)}"
-         data-call-final="${escHtml(ev.callFinalCount)}"
-         data-call-final-date="${escHtml(ev.callFinalDate)}">
+         data-expected-count="${hasExp ? escHtml(ev.expectedCount) : ''}"
+         data-call-final="${hasExp ? escHtml(ev.expectedCount) : ''}"
+         data-call-final-date="${escHtml(ev.callFinalDate || '')}">
       <div class="event-call-head">
         <div class="event-call-name">${escHtml(ev.name)}</div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <span class="badge badge-ok">開催日：${escHtml(fmtShortDate(ev.eventDate))}</span>
           <span class="badge badge-teal">目標：${ev.targetCount !== '' ? fmtNum(ev.targetCount) + '人' : '-'}</span>
-          ${ev.autoSynced ? '<span class="badge badge-info">行コール最終結果を自動反映済</span>' : ''}
+          <span class="badge badge-muted js-wep-diff">${escHtml(diffLabel)}</span>
         </div>
       </div>
-      <div class="event-schedule-row">
-        <span class="schedule-pill">行コール最終結果：${finalStr}</span>
-        ${ev.callFinalCount !== '' ? `<button type="button" class="btn-mini-link js-sync-call-final" data-final="${escHtml(ev.callFinalCount)}">行コール最終結果を再反映</button>` : ''}
+      <div class="expected-count-banner">
+        <div class="expected-count-info">
+          <span class="expected-count-lbl">イベント参加予定人数（行コール最終結果）</span>
+          <span class="expected-count-val">${expText}</span>
+        </div>
+        ${hasExp ? `<button type="button" class="btn-mini-link js-sync-call-final" data-final="${escHtml(ev.expectedCount)}">予定人数と同じを入力</button>` : ''}
       </div>
       <div class="event-call-inputs">
         <div class="field-cell">
-          <label>イベント参加人数（確定・自動反映）</label>
+          <label>実際に来た人数（実参加人数）</label>
           <div class="input-with-unit">
-            <input type="number" min="0" inputmode="numeric" class="js-wep-count" value="${escHtml(ev.participants)}" placeholder="0" />
+            <input type="number" min="0" inputmode="numeric" class="js-wep-count" value="${escHtml(ev.participants)}" placeholder="実際に来た人数を入力" />
             <span class="unit-tag">人</span>
           </div>
         </div>
         <div class="field-cell" style="grid-column: span 2;">
           <label>備考（当日飛び入り・キャンセル等）</label>
-          <input type="text" class="js-wep-memo" value="${escHtml(ev.memo)}" placeholder="必要があれば記載" />
+          <input type="text" class="js-wep-memo" value="${escHtml(ev.memo)}" placeholder="例：当日参加+1名、体調不良欠席1名など" />
         </div>
       </div>
+    </div>
+  `;
+}
+
+/* =========================================================
+ * 週次新項目：行コールまとめ（スタッフ毎の日次積算＋イベント毎の最終人数）
+ * ========================================================= */
+function buildWeekCallSummaryHtml(summary, savedMemo = '', editable = false, itemId = 'call_week_summary', note = '') {
+  const noteHtml = note ? `<span class="item-note">${escHtml(note)}</span>` : '';
+  if (!summary || !Array.isArray(summary.weekDates)) {
+    return `
+      <div class="item-block" data-item-block="${escHtml(itemId)}" data-input-type="call_week_summary">
+        <div class="item-head"><div><div class="item-label">週次行コールまとめ（スタッフ別積算・イベント別最終人数）</div>${noteHtml}</div></div>
+        <div class="empty-note">週次行コール集計データが取得できませんでした（Code.gs を v2.3 に更新して再デプロイしてください）。</div>
+      </div>
+    `;
+  }
+
+  const dates = summary.weekDates;
+  const staffTotals = summary.staffTotals || [];
+  const otherTotal = Number(summary.otherTotal) || 0;
+  const otherDaily = summary.otherDaily || {};
+  const dailyTotals = summary.dailyTotals || {};
+  const storeTotal = Number(summary.storeTotal) || 0;
+  const storeTarget = summary.storeTarget;
+  const events = summary.events || [];
+
+  const dateHeaders = dates.map(d => {
+    const md = `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+    return `<th class="num" style="white-space:nowrap;">${md}<br><span style="font-size:10px;font-weight:600;">(${getWeekdayJP(d)})</span></th>`;
+  }).join('');
+
+  const staffRowsHtml = staffTotals.map(st => {
+    const dayCells = dates.map(d => {
+      const v = st.daily && st.daily[d] !== undefined ? Number(st.daily[d]) : null;
+      return `<td class="num">${v !== null ? fmtNum(v) : '<span style="color:#cbd5e1;">-</span>'}</td>`;
+    }).join('');
+    const tVal = st.target !== '' && st.target !== undefined && st.target !== null ? Number(st.target) : null;
+    const rate = (tVal && tVal > 0) ? `${Math.round((st.total / tVal) * 100)}%` : '-';
+    return `
+      <tr>
+        <td style="white-space:nowrap;"><strong>${escHtml(st.staff)}</strong></td>
+        ${dayCells}
+        <td class="num"><strong>${fmtNum(st.total)}人</strong></td>
+        <td class="num">${tVal !== null ? fmtNum(tVal) + '人' : '-'}</td>
+        <td class="num">${rate}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const otherRowHtml = otherTotal > 0 ? `
+    <tr>
+      <td style="white-space:nowrap;">店舗共通 / その他</td>
+      ${dates.map(d => `<td class="num">${otherDaily[d] ? fmtNum(otherDaily[d]) : '<span style="color:#cbd5e1;">-</span>'}</td>`).join('')}
+      <td class="num"><strong>${fmtNum(otherTotal)}人</strong></td>
+      <td class="num">-</td>
+      <td class="num">-</td>
+    </tr>
+  ` : '';
+
+  const storeRate = (storeTarget !== '' && storeTarget !== null && storeTarget !== undefined && Number(storeTarget) > 0)
+    ? `${Math.round((storeTotal / Number(storeTarget)) * 100)}%`
+    : '-';
+
+  const totalRowHtml = `
+    <tr class="total-row">
+      <td style="white-space:nowrap;">ストア合計</td>
+      ${dates.map(d => `<td class="num">${dailyTotals[d] ? fmtNum(dailyTotals[d]) : '0'}</td>`).join('')}
+      <td class="num">${fmtNum(storeTotal)}人</td>
+      <td class="num">${storeTarget !== '' && storeTarget !== undefined && storeTarget !== null ? fmtNum(storeTarget) + '人' : '-'}</td>
+      <td class="num">${storeRate}</td>
+    </tr>
+  `;
+
+  // イベント毎の最終人数テーブル
+  let eventsHtml = '';
+  if (!events.length) {
+    eventsHtml = `<div class="empty-note">今週（金〜木）に行コールが記録されたイベント・対象期間中のイベントはありません。</div>`;
+  } else {
+    const totT = Number(summary.targetTotal) || 0;
+    const totF = Number(summary.finalTotal) || 0;
+    const totRate = totT > 0 ? `${Math.round((totF / totT) * 100)}%` : '-';
+    const evRows = events.map(ev => {
+      const periodTxt = (ev.callStartDate || ev.callEndDate)
+        ? `${ev.callStartDate ? fmtShortDate(ev.callStartDate) : '-'}〜${ev.callEndDate ? fmtShortDate(ev.callEndDate) : '-'}`
+        : '-';
+      let finalCell = '<span style="color:var(--text-light);">未記録</span>';
+      if (ev.recordedInWeek) {
+        finalCell = `<strong>${fmtNum(ev.weekFinalCount)}人</strong><div style="font-size:10px;color:var(--text-light);">最終:${escHtml(fmtShortDate(ev.weekFinalDate))}</div>`;
+      } else if (ev.latestResult !== '') {
+        finalCell = `<strong>${fmtNum(ev.latestResult)}人</strong><div style="font-size:10px;color:var(--warn);">前週時点(${escHtml(fmtShortDate(ev.latestDate))})</div>`;
+      }
+      const eff = ev.recordedInWeek ? ev.weekFinalCount : ev.latestResult;
+      const rate = (ev.targetCount && Number(ev.targetCount) > 0 && eff !== '')
+        ? `${Math.round((Number(eff) / Number(ev.targetCount)) * 100)}%`
+        : '-';
+      const tags = [];
+      if (ev.heldInWeek) tags.push('<span class="badge badge-ok">開催週</span>');
+      if (ev.inCallPeriod) tags.push('<span class="badge badge-teal">コール期間中</span>');
+      if (!ev.recordedInWeek && ev.inCallPeriod) tags.push('<span class="badge badge-warn">今週未更新</span>');
+      if (ev.recordedInWeek && !ev.inCallPeriod && !ev.heldInWeek) tags.push('<span class="badge badge-muted">今週記録あり</span>');
+
+      return `
+        <tr>
+          <td><strong>${escHtml(ev.name)}</strong>${ev.weekFinalMemo ? `<div style="font-size:11px;color:var(--text-muted);">${escHtml(ev.weekFinalMemo)}</div>` : ''}</td>
+          <td style="white-space:nowrap;">${escHtml(fmtShortDate(ev.eventDate))}</td>
+          <td style="white-space:nowrap;font-size:12px;">${escHtml(periodTxt)}</td>
+          <td class="num">${ev.targetCount !== '' ? fmtNum(ev.targetCount) + '人' : '-'}</td>
+          <td class="num">${finalCell}</td>
+          <td class="num">${rate}</td>
+          <td><div style="display:flex;gap:4px;flex-wrap:wrap;">${tags.join('')}</div></td>
+        </tr>
+      `;
+    }).join('');
+
+    eventsHtml = `
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>イベント名</th>
+              <th>開催日</th>
+              <th>コール期間</th>
+              <th class="num">目標</th>
+              <th class="num">最終人数</th>
+              <th class="num">達成率</th>
+              <th>ステータス</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${evRows}
+            <tr class="total-row">
+              <td colspan="3">合計</td>
+              <td class="num">${totT ? fmtNum(totT) + '人' : '-'}</td>
+              <td class="num">${fmtNum(totF)}人</td>
+              <td class="num">${totRate}</td>
+              <td></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  const memoArea = editable
+    ? `
+      <div class="summary-memo-box">
+        <label style="display:block;font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:4px;">週次行コール確認メモ（任意・「実績を保存する」で上記積算スナップショットとともに記録）</label>
+        <textarea class="js-cws-memo" placeholder="例：〇〇イベントの締切前に追加フォロー実施、来週優先コール対象など">${escHtml(savedMemo)}</textarea>
+      </div>
+    `
+    : (savedMemo ? `<div class="summary-memo-view"><strong>週次確認メモ：</strong><div style="white-space:pre-wrap;margin-top:2px;">${escHtml(savedMemo)}</div></div>` : '');
+
+  return `
+    <div class="item-block" data-item-block="${escHtml(itemId)}" data-input-type="call_week_summary">
+      <div class="item-head">
+        <div>
+          <div class="item-label">週次行コールまとめ（スタッフ別の日次積算・イベント毎の最終人数）</div>
+          ${noteHtml}
+        </div>
+        <div class="auto-sum-bar">
+          <span>実施積算合計：<span class="auto-sum-val">${fmtNum(storeTotal)}</span>人</span>
+          <span>／ 対象イベント：<strong>${events.length}</strong>件（最終人数計 <strong>${fmtNum(summary.finalTotal || 0)}</strong>人）</span>
+        </div>
+      </div>
+
+      <div class="summary-sub-section">
+        <div class="summary-sub-title">① スタッフ毎の日次積算（金〜木）</div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>スタッフ</th>
+                ${dateHeaders}
+                <th class="num">週積算</th>
+                <th class="num">週目標</th>
+                <th class="num">達成率</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${staffRowsHtml}
+              ${otherRowHtml}
+              ${totalRowHtml}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="summary-sub-section">
+        <div class="summary-sub-title">② イベント毎の最終人数</div>
+        ${eventsHtml}
+      </div>
+
+      ${memoArea}
     </div>
   `;
 }
@@ -1273,7 +1575,15 @@ function renderSingleInputItem(it) {
     return renderCallEventResultsBlock(it);
   }
 
-  // 週次 イベント参加人数（該当週開催イベントの行コール最終結果を自動反映）
+  // 週次 行コールまとめ（スタッフ毎の日次積算＋イベント毎の最終人数）
+  if (type === 'call_week_summary' || it.item_id === 'call_week_summary') {
+    const rec = findActual(it.item_id, '');
+    const savedObj = parseJsonSafe(rec && rec.detail_value, {});
+    const memo = savedObj && typeof savedObj === 'object' ? (savedObj.memo || '') : '';
+    return buildWeekCallSummaryHtml(state.inputWeekCallSummary, memo, true, it.item_id, it.note || '');
+  }
+
+  // 週次 イベント参加人数（該当週開催イベントの行コール最終結果＝参加予定人数・実際に来た人数）
   if (type === 'event_week_participants' || it.item_id === 'event_participants') {
     return renderEventWeekParticipantsBlock(it);
   }
@@ -1611,12 +1921,40 @@ function updateCallEventSum(blockEl) {
 }
 
 function updateWepSum(blockEl) {
-  let sum = 0;
-  blockEl.querySelectorAll('.js-wep-count').forEach(inp => {
-    if (inp.value.trim() !== '') sum += Number(inp.value) || 0;
+  let expSum = 0;
+  let actSum = 0;
+  let hasAnyActual = false;
+
+  blockEl.querySelectorAll('.js-wep-row').forEach(card => {
+    const isMan = card.dataset.manual === '1';
+    const expVal = isMan
+      ? ((card.querySelector('.js-wep-expected') || {}).value || '').trim()
+      : (card.dataset.expectedCount || '').trim();
+    const actInp = card.querySelector('.js-wep-count');
+    const actVal = actInp ? actInp.value.trim() : '';
+
+    if (expVal !== '' && !isNaN(Number(expVal))) expSum += Number(expVal);
+    if (actVal !== '' && !isNaN(Number(actVal))) {
+      hasAnyActual = true;
+      actSum += Number(actVal);
+    }
+
+    const diffBadge = card.querySelector('.js-wep-diff');
+    if (diffBadge) {
+      diffBadge.textContent = calcAttendanceBadgeText(actVal, expVal);
+    }
   });
-  const el = blockEl.querySelector('.js-wep-total');
-  if (el) el.textContent = fmtNum(sum);
+
+  const expEl = blockEl.querySelector('.js-wep-exp-total');
+  if (expEl) expEl.textContent = fmtNum(expSum);
+  const actEl = blockEl.querySelector('.js-wep-total');
+  if (actEl) actEl.textContent = hasAnyActual ? fmtNum(actSum) : '-';
+  const rateEl = blockEl.querySelector('.js-wep-rate-total');
+  if (rateEl) {
+    rateEl.textContent = (hasAnyActual && expSum > 0)
+      ? `（出席率 ${Math.round((actSum / expSum) * 100)}%）`
+      : '';
+  }
 }
 
 function bindDynamicInputEvents(container) {
@@ -1658,7 +1996,7 @@ function bindDynamicInputEvents(container) {
       if (blk) updateCallEventSum(blk);
     }
 
-    if (t.classList.contains('js-wep-count')) {
+    if (t.classList.contains('js-wep-count') || t.classList.contains('js-wep-expected')) {
       const blk = t.closest('[data-item-block]');
       if (blk) updateWepSum(blk);
     }
@@ -1735,7 +2073,7 @@ function bindDynamicInputEvents(container) {
       if (inp) inp.value = syncFinal.dataset.final;
       updateWepSum(blk);
       document.getElementById('inputSaveStatus').textContent = '未保存の変更があります';
-      showToast('行コール最終結果を反映しました');
+      showToast('予定人数と同じ人数を入力しました');
       return;
     }
 
@@ -1747,7 +2085,7 @@ function bindDynamicInputEvents(container) {
       const empty = listEl.querySelector('.empty-note');
       if (empty) empty.remove();
       listEl.insertAdjacentHTML('beforeend', renderWeekEventParticipantCard({
-        name: '', eventDate: state.inputWeekKey, participants: '', memo: '', isManual: true
+        name: '', eventDate: state.inputWeekKey, expectedCount: '', participants: '', memo: '', isManual: true
       }));
       updateWepSum(blk);
       return;
@@ -1820,28 +2158,60 @@ async function handleSaveActuals() {
       return;
     }
 
-    // 週次：イベント参加人数（該当週開催イベント）
+    // 週次：行コールまとめ（スナップショット＋任意メモ保存）
+    if (type === 'call_week_summary') {
+      const memoEl = blk.querySelector('.js-cws-memo');
+      const memo = memoEl ? memoEl.value.trim() : '';
+      const sumData = state.inputWeekCallSummary;
+      const storeTotal = sumData ? (Number(sumData.storeTotal) || 0) : '';
+      records.push(Object.assign({}, baseMeta, {
+        staff: '',
+        item_id: itemId,
+        num_value: storeTotal,
+        detail_value: JSON.stringify({
+          memo,
+          storeTotal,
+          staffTotals: sumData ? (sumData.staffTotals || []).map(s => ({ staff: s.staff, total: s.total })) : [],
+          events: sumData ? (sumData.events || []).map(ev => ({
+            name: ev.name,
+            eventDate: ev.eventDate,
+            finalCount: ev.recordedInWeek ? ev.weekFinalCount : ev.latestResult,
+            recordedInWeek: ev.recordedInWeek
+          })) : []
+        })
+      }));
+      return;
+    }
+
+    // 週次：イベント参加人数（参加予定人数＝行コール最終結果／実際に来た人数）
     if (type === 'event_week_participants') {
       const rows = [];
       let sum = 0;
-      let hasAny = false;
+      let hasAnyActual = false;
       blk.querySelectorAll('.js-wep-row').forEach(card => {
         const isMan = card.dataset.manual === '1';
         const name = isMan ? card.querySelector('.js-wep-name').value.trim() : card.dataset.name;
         if (!name) return;
         const eventDate = isMan ? card.querySelector('.js-wep-date').value.trim() : card.dataset.eventDate;
+        const expRaw = isMan
+          ? ((card.querySelector('.js-wep-expected') || {}).value || '').trim()
+          : (card.dataset.expectedCount || '').trim();
         const pRaw = card.querySelector('.js-wep-count').value.trim();
         const memo = card.querySelector('.js-wep-memo').value.trim();
-        if (pRaw !== '' || memo !== '') {
-          hasAny = true;
+        if (pRaw !== '' || memo !== '' || (isMan && expRaw !== '')) {
+          const expNum = expRaw === '' ? '' : Number(expRaw);
           const pNum = pRaw === '' ? '' : Number(pRaw);
-          if (pNum !== '' && !isNaN(pNum)) sum += pNum;
+          if (pNum !== '' && !isNaN(pNum)) {
+            hasAnyActual = true;
+            sum += pNum;
+          }
           rows.push({
             eventKey: isMan ? buildEventKey(name, eventDate) : card.dataset.eventKey,
             name,
             eventDate,
             targetCount: isMan ? '' : (card.dataset.targetCount === '' ? '' : Number(card.dataset.targetCount)),
-            callFinalCount: isMan ? '' : (card.dataset.callFinal === '' ? '' : Number(card.dataset.callFinal)),
+            expectedCount: expNum,
+            callFinalCount: expNum,
             callFinalDate: isMan ? '' : (card.dataset.callFinalDate || ''),
             participants: pNum,
             memo
@@ -1851,7 +2221,7 @@ async function handleSaveActuals() {
       records.push(Object.assign({}, baseMeta, {
         staff: '',
         item_id: itemId,
-        num_value: hasAny ? sum : '',
+        num_value: hasAnyActual ? sum : '',
         detail_value: rows.length ? JSON.stringify(rows) : ''
       }));
       return;
@@ -2574,7 +2944,7 @@ async function fetchAndRenderPeriodReport(periodType, store, periodKey, containe
   showLoading('集計データを読み込み中...');
   try {
     const res = await apiCall('getPeriodReport', { store, period_type: periodType, period_key: periodKey });
-    renderPeriodReport(containerId, periodType, store, periodKey, res.actuals || [], res.targets || [], res.callEvents || []);
+    renderPeriodReport(containerId, periodType, store, periodKey, res.actuals || [], res.targets || [], res.callEvents || [], res.weekCallSummary || null);
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -2645,7 +3015,7 @@ function buildEventParticipantsSummary(periodType, periodKey, actuals, callEvent
   const rangeStart = periodType === 'week' ? periodKey : `${periodKey}-01`;
   const rangeEnd = periodType === 'week' ? addDays(periodKey, 6) : `${periodKey}-31`;
 
-  // 週次記入で保存されたイベント参加人数を集める
+  // 週次記入で保存されたイベント参加人数（実参加）を集める
   const savedRows = [];
   actuals
     .filter(r => r.item_id === 'event_participants' && !r.staff && r.detail_value)
@@ -2663,17 +3033,19 @@ function buildEventParticipantsSummary(periodType, periodKey, actuals, callEvent
   heldEvents.forEach(ev => {
     const found = savedRows.find(r => (r.eventKey && r.eventKey === ev.eventKey) || r.name === ev.name);
     usedKeys.add(ev.eventKey);
-    const hasSaved = found && found.participants !== '' && found.participants !== undefined && found.participants !== null;
-    const count = hasSaved ? Number(found.participants) : (ev.latestResult !== '' ? Number(ev.latestResult) : null);
-    const source = hasSaved ? '週次記入確定' : (ev.latestResult !== '' ? `行コール最終結果(${fmtShortDate(ev.latestDate)})` : '未記録');
+    const expectedCount = ev.latestResult !== ''
+      ? Number(ev.latestResult)
+      : (found && found.expectedCount !== undefined && found.expectedCount !== '' ? Number(found.expectedCount) : null);
+    const hasActual = found && found.participants !== '' && found.participants !== undefined && found.participants !== null && !isNaN(Number(found.participants));
+    const actualCount = hasActual ? Number(found.participants) : null;
 
     merged.push({
       name: ev.name,
       eventDate: ev.eventDate,
       targetCount: ev.targetCount,
-      callFinalCount: ev.latestResult,
-      participants: count,
-      source,
+      expectedCount: expectedCount,
+      callFinalDate: ev.latestDate || (found ? (found.callFinalDate || '') : ''),
+      participants: actualCount,
       memo: found ? (found.memo || '') : (ev.latestMemo || '')
     });
   });
@@ -2682,20 +3054,23 @@ function buildEventParticipantsSummary(periodType, periodKey, actuals, callEvent
   savedRows.forEach(r => {
     const k = r.eventKey || buildEventKey(r.name, r.eventDate);
     if (!usedKeys.has(k) && String(r.name || '').trim()) {
+      const expRaw = (r.expectedCount !== undefined && r.expectedCount !== '') ? r.expectedCount : r.callFinalCount;
       merged.push({
         name: r.name,
         eventDate: r.eventDate || '',
         targetCount: r.targetCount !== undefined ? r.targetCount : '',
-        callFinalCount: r.callFinalCount !== undefined ? r.callFinalCount : '',
-        participants: (r.participants !== '' && r.participants !== undefined) ? Number(r.participants) : null,
-        source: '週次手動記入',
+        expectedCount: (expRaw !== '' && expRaw !== undefined && expRaw !== null && !isNaN(Number(expRaw))) ? Number(expRaw) : null,
+        callFinalDate: r.callFinalDate || '',
+        participants: (r.participants !== '' && r.participants !== undefined && r.participants !== null && !isNaN(Number(r.participants))) ? Number(r.participants) : null,
         memo: r.memo || ''
       });
     }
   });
 
-  const total = merged.reduce((s, r) => s + (r.participants !== null && !isNaN(r.participants) ? r.participants : 0), 0);
-  return { rows: merged, total };
+  const expectedTotal = merged.reduce((s, r) => s + (r.expectedCount !== null ? r.expectedCount : 0), 0);
+  const actualRows = merged.filter(r => r.participants !== null);
+  const actualTotal = actualRows.reduce((s, r) => s + r.participants, 0);
+  return { rows: merged, expectedTotal, total: actualTotal, hasAnyActual: actualRows.length > 0 };
 }
 
 function pctBarHtml(actual, target) {
@@ -2709,7 +3084,7 @@ function pctBarHtml(actual, target) {
   `;
 }
 
-function renderPeriodReport(containerId, periodType, store, periodKey, actuals, targets, callEvents) {
+function renderPeriodReport(containerId, periodType, store, periodKey, actuals, targets, callEvents, weekCallSummary) {
   const el = document.getElementById(containerId);
   const isWeb = store === '🟪ウェブ';
   const findT = (tid, st = '') => targets.find(t => t.target_id === tid && String(t.staff || '') === String(st || '')) || null;
@@ -2751,10 +3126,10 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
       `,
       `
         <div class="kpi-card">
-          <div class="kpi-card-label">イベント参加人数（期間開催）</div>
-          <div class="kpi-card-target">開催イベント：${evSummary.rows.length}件</div>
-          <div class="kpi-card-val">${fmtNum(evSummary.total)}人</div>
-          <div class="kpi-card-sub">行コール最終結果を自動反映</div>
+          <div class="kpi-card-label">イベント参加人数（予定／実参加）</div>
+          <div class="kpi-card-target">参加予定：${fmtNum(evSummary.expectedTotal)}人（開催${evSummary.rows.length}件）</div>
+          <div class="kpi-card-val">${evSummary.hasAnyActual ? fmtNum(evSummary.total) + '人' : '未記入'}</div>
+          ${evSummary.hasAnyActual && evSummary.expectedTotal > 0 ? pctBarHtml(evSummary.total, evSummary.expectedTotal) : '<div class="kpi-card-sub">予定＝行コール最終結果</div>'}
         </div>
       `,
       `
@@ -2839,7 +3214,7 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
       </div>
     ` : '';
 
-    const bodyHtml = g.items.map(it => renderReportItem(it, store, periodKey, actuals, targets, periodType, callEvents)).join('');
+    const bodyHtml = g.items.map(it => renderReportItem(it, store, periodKey, actuals, targets, periodType, callEvents, weekCallSummary)).join('');
     return `
       <article class="cat-card">
         <header class="cat-header"><h2 class="cat-title">${escHtml(g.category)}</h2></header>
@@ -2854,7 +3229,7 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
   el.innerHTML = `<div class="kpi-grid">${kpiCards.join('')}</div>${cardsHtml}`;
 }
 
-function renderReportItem(it, store, periodKey, actuals, targets, periodType, callEvents) {
+function renderReportItem(it, store, periodKey, actuals, targets, periodType, callEvents, weekCallSummary) {
   const type = it.input_type;
 
   // 行コール結果人数（イベント別集計）
@@ -2864,7 +3239,7 @@ function renderReportItem(it, store, periodKey, actuals, targets, periodType, ca
     const list = (callEvents || []).filter(ev =>
       periodType === 'week'
         ? isEventActiveInRange(ev, rangeStart, rangeEnd)
-        : (ev.targetMonth === periodKey || isEventHeldInRange(ev, rangeStart, rangeEnd))
+        : (ev.targetMonth === periodKey || isEventHeldInRange(ev, rangeStart, rangeEnd) || isEventCallPeriodOverlapsRange(ev, rangeStart, rangeEnd))
     );
     if (!list.length) {
       return `<div class="item-block"><div class="item-label">${escHtml(it.item_name)}（イベント別）</div><div class="empty-note" style="margin-top:6px;">対象イベントなし</div></div>`;
@@ -2927,18 +3302,64 @@ function renderReportItem(it, store, periodKey, actuals, targets, periodType, ca
     `;
   }
 
-  // イベント参加人数（その週/月に開催されたイベントの行コール最終結果を自動反映）
+  // 週次行コールまとめ（スタッフ毎の日次積算＋イベント毎の最終人数）
+  if (type === 'call_week_summary' || it.item_id === 'call_week_summary') {
+    if (periodType === 'week') {
+      const saved = actuals.find(r => r.item_id === 'call_week_summary' && !r.staff && r.detail_value);
+      const savedObj = parseJsonSafe(saved && saved.detail_value, {});
+      const memo = savedObj && typeof savedObj === 'object' ? (savedObj.memo || '') : '';
+      return buildWeekCallSummaryHtml(weekCallSummary, memo, false, it.item_id, it.note || '');
+    }
+    // 月次集計では週次確認メモ一覧を表示（月間スタッフ合計・イベント最終は上の call_count / call_result に集約）
+    const weekLogs = actuals
+      .filter(r => r.item_id === 'call_week_summary' && !r.staff && r.detail_value)
+      .sort((a, b) => String(a.week_key).localeCompare(String(b.week_key)));
+    const memoRows = weekLogs.map(r => {
+      const obj = parseJsonSafe(r.detail_value, {});
+      return { weekKey: r.week_key, total: r.num_value, memo: obj.memo || '' };
+    }).filter(x => x.memo || x.total !== '');
+    if (!memoRows.length) {
+      return '';
+    }
+    return `
+      <div class="item-block">
+        <div class="item-label" style="margin-bottom:6px;">週次行コールまとめ 記録一覧</div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th style="width:155px;">対象週</th><th class="num" style="width:100px;">週積算人数</th><th>確認メモ</th></tr></thead>
+            <tbody>
+              ${memoRows.map(x => `
+                <tr>
+                  <td style="white-space:nowrap;">${escHtml(getWeekRangeLabel(x.weekKey))}</td>
+                  <td class="num">${x.total !== '' ? fmtNum(x.total) + '人' : '-'}</td>
+                  <td style="white-space:pre-wrap;">${escHtml(x.memo || '-')}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  // イベント参加人数（参加予定人数＝行コール最終結果 ／ 実際に来た人数）
   if (type === 'event_week_participants' || it.item_id === 'event_participants') {
     const evSum = buildEventParticipantsSummary(periodType, periodKey, actuals, callEvents);
     if (!evSum.rows.length) {
       return `<div class="item-block"><div class="item-label">${escHtml(it.item_name)}（開催イベント）</div><div class="empty-note" style="margin-top:6px;">この期間に開催された登録イベントはありません</div></div>`;
     }
     const totT = evSum.rows.reduce((s, r) => s + (Number(r.targetCount) || 0), 0);
+    const totalDiffStr = (evSum.hasAnyActual && evSum.expectedTotal > 0)
+      ? `${evSum.total - evSum.expectedTotal >= 0 ? '+' : ''}${evSum.total - evSum.expectedTotal}人（${Math.round((evSum.total / evSum.expectedTotal) * 100)}%）`
+      : '-';
     return `
       <div class="item-block">
         <div class="item-head">
-          <div class="item-label">${escHtml(it.item_name)}（期間内開催イベント・行コール最終結果反映）</div>
-          <div class="auto-sum-bar"><span>参加人数合計：<span class="auto-sum-val">${fmtNum(evSum.total)}</span>人</span></div>
+          <div class="item-label">${escHtml(it.item_name)}（参加予定／実際に来た人数）</div>
+          <div class="auto-sum-bar">
+            <span>参加予定合計：<strong>${fmtNum(evSum.expectedTotal)}</strong>人</span>
+            <span>／ 実参加合計：<span class="auto-sum-val">${evSum.hasAnyActual ? fmtNum(evSum.total) : '-'}</span>人</span>
+          </div>
         </div>
         <div class="table-scroll">
           <table class="data-table">
@@ -2947,27 +3368,41 @@ function renderReportItem(it, store, periodKey, actuals, targets, periodType, ca
                 <th>イベント名</th>
                 <th>開催日</th>
                 <th class="num">目標</th>
-                <th class="num">行コール最終</th>
-                <th class="num">参加人数</th>
-                <th>反映元 / 備考</th>
+                <th class="num">参加予定<br><span style="font-size:10px;">(行コール最終)</span></th>
+                <th class="num">実参加<br><span style="font-size:10px;">(実際に来た人数)</span></th>
+                <th class="num">予定比 / 出席率</th>
+                <th>備考</th>
               </tr>
             </thead>
             <tbody>
-              ${evSum.rows.map(r => `
-                <tr>
-                  <td><strong>${escHtml(r.name)}</strong></td>
-                  <td style="white-space:nowrap;">${escHtml(fmtShortDate(r.eventDate))}</td>
-                  <td class="num">${r.targetCount !== '' ? fmtNum(r.targetCount) + '人' : '-'}</td>
-                  <td class="num">${r.callFinalCount !== '' ? fmtNum(r.callFinalCount) + '人' : '-'}</td>
-                  <td class="num"><strong>${r.participants !== null ? fmtNum(r.participants) + '人' : '未記録'}</strong></td>
-                  <td>${escHtml([r.source, r.memo].filter(Boolean).join(' / '))}</td>
-                </tr>
-              `).join('')}
+              ${evSum.rows.map(r => {
+                const diffTxt = (r.participants !== null && r.expectedCount !== null)
+                  ? `${r.participants - r.expectedCount >= 0 ? '+' : ''}${r.participants - r.expectedCount}人` + (r.expectedCount > 0 ? `（${Math.round((r.participants / r.expectedCount) * 100)}%）` : '')
+                  : '-';
+                const expCell = r.expectedCount !== null
+                  ? `<strong>${fmtNum(r.expectedCount)}人</strong>${r.callFinalDate ? `<div style="font-size:10px;color:var(--text-light);">${escHtml(fmtShortDate(r.callFinalDate))}</div>` : ''}`
+                  : '<span style="color:var(--text-light);">未記録</span>';
+                const actCell = r.participants !== null
+                  ? `<strong>${fmtNum(r.participants)}人</strong>`
+                  : '<span style="color:var(--warn);">未記入</span>';
+                return `
+                  <tr>
+                    <td><strong>${escHtml(r.name)}</strong></td>
+                    <td style="white-space:nowrap;">${escHtml(fmtShortDate(r.eventDate))}</td>
+                    <td class="num">${r.targetCount !== '' ? fmtNum(r.targetCount) + '人' : '-'}</td>
+                    <td class="num">${expCell}</td>
+                    <td class="num">${actCell}</td>
+                    <td class="num">${diffTxt}</td>
+                    <td>${escHtml(r.memo || '-')}</td>
+                  </tr>
+                `;
+              }).join('')}
               <tr class="total-row">
                 <td colspan="2">合計</td>
                 <td class="num">${totT ? fmtNum(totT) + '人' : '-'}</td>
-                <td class="num">—</td>
-                <td class="num">${fmtNum(evSum.total)}人</td>
+                <td class="num">${fmtNum(evSum.expectedTotal)}人</td>
+                <td class="num">${evSum.hasAnyActual ? fmtNum(evSum.total) + '人' : '未記入'}</td>
+                <td class="num">${totalDiffStr}</td>
                 <td></td>
               </tr>
             </tbody>
