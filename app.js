@@ -1,11 +1,11 @@
 /**
- * バルバワークス 業務数値管理システム v2.3 — フロントエンド (app.js)
+ * バルバワークス 業務数値管理システム v2.4 — フロントエンド (app.js)
  *
  * 【最初に設定する場所】
  * 下の DEFAULT_GAS_API_URL に、Google Apps Script をウェブアプリとしてデプロイした際の
  * URL（末尾が /exec のもの）を貼り付けて GitHub Pages にアップロードしてください。
  */
-const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbza1UsQbBQRwscPFGODqYYO5sAhL21JkmW_O-1sNrpiCkp2LrhVQPBIyJgWoFZM_0xW/exec';
+const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbwp7Nu7_HdSDk2PT5tnGb9nnup258mzvaI4yXxBTGQObaW00Pk9gUdKTedOCPLt-Hy2/exec';
 
 const STORAGE_KEYS = {
   API_URL: 'balba_kpi_v2_api_url',
@@ -498,7 +498,7 @@ function initLoginScreen() {
       const res = await apiCall('bootstrap');
       state.config = res.config;
       state.items = ensureVirtualItems((res.items || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order)));
-      state.targets = (res.targets || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+      state.targets = ensureVirtualTargets((res.targets || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order)));
 
       localStorage.setItem(STORAGE_KEYS.API_URL, inputUrl);
       sessionStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify({
@@ -524,7 +524,7 @@ function initLoginScreen() {
       .then(res => {
         state.config = res.config;
         state.items = ensureVirtualItems((res.items || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order)));
-        state.targets = (res.targets || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+        state.targets = ensureVirtualTargets((res.targets || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order)));
         enterApp();
       })
       .catch(() => {
@@ -826,6 +826,33 @@ function ensureVirtualItems(items) {
     }
   }
   return list;
+}
+
+function ensureVirtualTargets(targets) {
+  // v2.4互換: 発注金額目安(t_acc_order)を除外し、在庫金額目標(t_acc_inventory)を保証する
+  const list = (Array.isArray(targets) ? targets : []).filter(t => t.target_id !== 't_acc_order');
+  const hasInv = list.some(t => t.target_id === 't_acc_inventory');
+  if (!hasInv) {
+    const maxSort = list.reduce((m, t) => Math.max(m, Number(t.sort_order) || 0), 0);
+    list.push({
+      target_id: 't_acc_inventory',
+      sort_order: maxSort + 1,
+      category: '会計',
+      item_name: '在庫金額',
+      ui_type: 'simple_number',
+      unit: '円',
+      scope_store: true,
+      scope_staff: false,
+      in_week: true,
+      in_month: true,
+      linked_actual_id: 'acc_inventory',
+      linked_actual_id_2: '',
+      web_target: false,
+      config_json: '{}',
+      note: '週・月の在庫金額目標'
+    });
+  }
+  return list.sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
 }
 
 function getVisibleItemsForInput() {
@@ -3097,8 +3124,9 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
   const monoKT = findT('t_mono_kobetsu');
   const delivAct = sumStoreItem(actuals, 'delivery_amount');
   const delivT = findT('t_delivery');
+  const invAct = getLastStoreItem(actuals, 'acc_inventory');
+  const invT = findT('t_acc_inventory');
   const orderAct = sumStoreItem(actuals, 'acc_order_amount');
-  const orderT = findT('t_acc_order');
   const naru = calcNarukatsuStats(actuals, store);
   const naruT = findT('t_narukatsu');
   const evSummary = buildEventParticipantsSummary(periodType, periodKey, actuals, callEvents);
@@ -3158,10 +3186,21 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
       `,
       `
         <div class="kpi-card">
+          <div class="kpi-card-label">在庫金額（最新）</div>
+          <div class="kpi-card-target">目標：${invT && invT.total_number !== '' ? fmtYen(invT.total_number) : '未設定'}</div>
+          <div class="kpi-card-val">${invAct !== null ? fmtYen(invAct) : '記録なし'}</div>
+          ${invAct !== null && invT && invT.total_number !== '' ? (() => {
+            const diff = invAct - Number(invT.total_number);
+            const sign = diff > 0 ? '+' : '';
+            return `<div class="kpi-card-sub">目標差：<strong>${sign}${fmtYen(diff)}</strong></div>`;
+          })() : '<div class="kpi-card-sub">週・月記入の最新在庫金額</div>'}
+        </div>
+      `,
+      `
+        <div class="kpi-card">
           <div class="kpi-card-label">発注金額合計</div>
-          <div class="kpi-card-target">目安：${orderT && orderT.total_number !== '' ? fmtYen(orderT.total_number) : '未設定'}</div>
           <div class="kpi-card-val">${fmtYen(orderAct)}</div>
-          ${pctBarHtml(orderAct, orderT && orderT.total_number)}
+          <div class="kpi-card-sub">発注明細からの自動合計</div>
         </div>
       `
     );
@@ -3626,12 +3665,48 @@ function renderReportItem(it, store, periodKey, actuals, targets, periodType, ca
     const isLast = String(agg).startsWith('last');
     const val = isLast ? getLastStoreItem(actuals, it.item_id) : sumStoreItem(actuals, it.item_id);
     const valStr = val === null ? '記録なし' : `${fmtNum(val)}${it.unit}`;
+    const linkedTDef = state.targets.find(td => td.linked_actual_id === it.item_id);
+    const linkedT = linkedTDef ? targets.find(t => t.target_id === linkedTDef.target_id && !t.staff) : null;
+    let targetBadgeHtml = '';
+    if (linkedT && linkedT.total_number !== '' && linkedT.total_number !== null) {
+      const tVal = Number(linkedT.total_number);
+      const diffTxt = val !== null ? (() => {
+        const d = val - tVal;
+        return `（目標差 ${d > 0 ? '+' : ''}${fmtNum(d)}${it.unit}）`;
+      })() : '';
+      targetBadgeHtml = `<span>目標：<strong>${fmtNum(tVal)}${escHtml(it.unit)}</strong>${escHtml(diffTxt)} ／ 実績：</span>`;
+    }
+    let listTableHtml = '';
+    if (String(agg) === 'last_list') {
+      const histRows = actuals
+        .filter(r => r.item_id === it.item_id && !r.staff && r.num_value !== '')
+        .sort((a, b) => String(a.target_date).localeCompare(String(b.target_date)));
+      if (histRows.length) {
+        listTableHtml = `
+          <div class="table-scroll" style="margin-top:8px;">
+            <table class="data-table">
+              <thead><tr><th>記録日</th><th>区分</th><th class="num">${escHtml(it.item_name)}</th></tr></thead>
+              <tbody>
+                ${histRows.map(r => `
+                  <tr>
+                    <td>${escHtml(r.target_date)}</td>
+                    <td>${r.period_type === 'week' ? '週次' : (r.period_type === 'month' ? '月次' : '日次')}</td>
+                    <td class="num"><strong>${fmtNum(r.num_value)}${escHtml(it.unit)}</strong></td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+      }
+    }
     return `
       <div class="item-block">
         <div class="item-head">
           <div class="item-label">${escHtml(it.item_name)}</div>
-          <div class="auto-sum-bar"><span class="auto-sum-val">${escHtml(valStr)}</span></div>
+          <div class="auto-sum-bar">${targetBadgeHtml}<span class="auto-sum-val">${escHtml(valStr)}</span></div>
         </div>
+        ${listTableHtml}
       </div>
     `;
   }
