@@ -1,18 +1,23 @@
 /**
- * バルバワークス 業務数値管理ウェブアプリ - フロントエンド (app.js)
+ * バルバワークス 業務数値管理ウェブアプリ - フロントエンド (app.js v3)
  *
  * 【設定方法】
- * GASをウェブアプリとしてデプロイした後に発行されるURLを、
- * 下の DEFAULT_GAS_API_URL に貼り付けて保存してください。
- * （空欄のままでも、ログイン画面の「⚙️ 初回設定」から入力して使えます）
+ * 下の DEFAULT_GAS_API_URL に、GASのウェブアプリURL（末尾が /exec）を貼り付けて保存してください。
  */
 const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxtAhM-CEsmOM7up49Hq5VdW7b9UCRYg7z8y8zZzZidohqF7CwDv5o6pxxwZLxmX8_Z/exec';
 
-const STORAGE_AUTH_KEY = 'balba_kpi_auth_v1';
-const STORAGE_URL_KEY = 'balba_kpi_gas_url_v1';
+const STORAGE_AUTH_KEY = 'balba_kpi_auth_v2';
+const STORAGE_URL_KEY = 'balba_kpi_gas_url_v2';
 
 const FALLBACK_STORES = ['🟦フクイ', '🟧イシカワ', '🟨タカオカ', '🟪ウェブ', '◼️本社'];
 const FALLBACK_STAFF = ['黒川', '三好', '寺本', '橋本', '和郎', '智子', '正一', 'みどり', '谷江', 'BOSS'];
+const FALLBACK_STORE_STAFF_MAP = {
+  '🟦フクイ': ['三好', '黒川', '寺本'],
+  '🟧イシカワ': ['和郎', '橋本', '智子'],
+  '🟨タカオカ': ['正一', 'みどり'],
+  '🟪ウェブ': [],
+  '◼️本社': []
+};
 const DOW_JP = ['日', '月', '火', '水', '木', '金', '土'];
 
 const FIELD_LABELS = {
@@ -26,17 +31,18 @@ const FIELD_LABELS = {
 };
 
 const state = {
-  user: null, // { store, staff, passcode, apiUrl }
+  user: null,
   master: null,
   activeTab: 'entry',
   entry: {
-    mode: 'actual',      // 'actual' | 'target'
-    periodType: 'day',   // 'day' | 'week' | 'month'
+    mode: 'actual',
+    periodType: 'day',
     periodKey: '',
-    draft: {},           // 編集中のデータ
+    draft: {},
     todayPlans: [],
+    itemTargets: {},
     openCats: {},
-    activeDays: {}       // daily_schedule / customer_amount(week) の選択中の日
+    activeDays: {}
   },
   summary: {
     periodType: 'day',
@@ -52,6 +58,30 @@ const state = {
     viewStore: '🟦フクイ'
   }
 };
+
+// ==============================================================================
+// 安全な localStorage アクセス（PCのプライバシー設定やローカル閲覧時の例外防止）
+// ==============================================================================
+function safeStorageGet(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch (e) {
+    return null;
+  }
+}
+
+function safeStorageSet(key, val) {
+  try {
+    window.localStorage.setItem(key, val);
+  } catch (e) {
+    // ストレージ不可環境でも動作継続
+  }
+}
+
+function getStoreSalesStaff(store) {
+  const map = (state.master && state.master.storeStaffMap) || FALLBACK_STORE_STAFF_MAP;
+  return map[store] || [];
+}
 
 // ==============================================================================
 // 日付・バルバ週（金曜始まり〜木曜終わり）・最終水曜判定
@@ -74,7 +104,7 @@ function todayYmd() {
 
 function getBalbaWeekKey(ymd) {
   const d = parseYmd(ymd);
-  const diff = (d.getDay() - 5 + 7) % 7; // 金曜(5)を起点
+  const diff = (d.getDay() - 5 + 7) % 7;
   d.setDate(d.getDate() - diff);
   return formatYmd(d);
 }
@@ -90,7 +120,7 @@ function getWeekDates(weekKey) {
       md: `${d.getMonth() + 1}/${d.getDate()}`,
       dow,
       dowLabel: DOW_JP[dow],
-      isHoliday: dow === 3 || dow === 4 // 水木定休
+      isHoliday: dow === 3 || dow === 4
     });
   }
   return arr;
@@ -100,7 +130,6 @@ function getDefaultTargetMonth() {
   const now = new Date();
   const y = now.getFullYear();
   const m = now.getMonth();
-  // 当月の最終水曜日を求める
   const lastDay = new Date(y, m + 1, 0);
   const lastWed = new Date(lastDay);
   while (lastWed.getDay() !== 3) {
@@ -125,7 +154,6 @@ function shiftPeriod(periodType, periodKey, delta) {
     d.setDate(d.getDate() + delta * 7);
     return formatYmd(d);
   }
-  // month
   const [y, m] = periodKey.split('-').map(Number);
   const d = new Date(y, m - 1 + delta, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -189,10 +217,11 @@ function showToast(msg, type = '') {
 }
 
 // ==============================================================================
-// API 通信（GAS CORS対応: text/plain で POST）
+// API 通信
 // ==============================================================================
 async function apiCall(payload) {
-  const url = (state.user && state.user.apiUrl) || DEFAULT_GAS_API_URL || localStorage.getItem(STORAGE_URL_KEY) || '';
+  const rawUrl = (state.user && state.user.apiUrl) || DEFAULT_GAS_API_URL || safeStorageGet(STORAGE_URL_KEY) || '';
+  const url = String(rawUrl).trim().replace(/\/exec\/exec$/i, '/exec');
   if (!url) throw new Error('GASのウェブアプリURLが設定されていません。');
 
   const body = JSON.stringify({
@@ -221,12 +250,17 @@ function initLoginUI() {
   const storeGrid = document.getElementById('loginStoreGrid');
   const staffGrid = document.getElementById('loginStaffGrid');
 
-  storeGrid.innerHTML = FALLBACK_STORES.map(st =>
-    `<button type="button" class="chip-btn" data-store="${escHtml(st)}">${escHtml(st)}</button>`
-  ).join('');
-  staffGrid.innerHTML = FALLBACK_STAFF.map(sf =>
-    `<button type="button" class="chip-btn" data-staff="${escHtml(sf)}">${escHtml(sf)}</button>`
-  ).join('');
+  // HTMLにプリレンダリング済みだが、念のため空なら補完
+  if (!storeGrid.querySelector('.chip-btn')) {
+    storeGrid.innerHTML = FALLBACK_STORES.map(st =>
+      `<button type="button" class="chip-btn" data-store="${escHtml(st)}">${escHtml(st)}</button>`
+    ).join('');
+  }
+  if (!staffGrid.querySelector('.chip-btn')) {
+    staffGrid.innerHTML = FALLBACK_STAFF.map(sf =>
+      `<button type="button" class="chip-btn" data-staff="${escHtml(sf)}">${escHtml(sf)}</button>`
+    ).join('');
+  }
 
   storeGrid.addEventListener('click', e => {
     const btn = e.target.closest('.chip-btn');
@@ -242,9 +276,8 @@ function initLoginUI() {
     staffGrid.querySelectorAll('.chip-btn').forEach(b => b.classList.toggle('selected', b === btn));
   });
 
-  // 前回の情報をプリセット
   const savedAuth = loadSavedAuth();
-  const savedUrl = DEFAULT_GAS_API_URL || localStorage.getItem(STORAGE_URL_KEY) || '';
+  const savedUrl = DEFAULT_GAS_API_URL || safeStorageGet(STORAGE_URL_KEY) || safeStorageGet('balba_kpi_gas_url_v1') || '';
   document.getElementById('gasUrlInput').value = savedUrl;
   if (!savedUrl) document.getElementById('apiSettingDetails').open = true;
 
@@ -257,15 +290,21 @@ function initLoginUI() {
   }
 
   document.getElementById('loginBtn').addEventListener('click', handleLogin);
+  document.getElementById('loginPasscode').addEventListener('keydown', e => { if (e.key === 'Enter') handleLogin(); });
 }
 
 function loadSavedAuth() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_AUTH_KEY) || 'null'); } catch { return null; }
+  try {
+    const raw = safeStorageGet(STORAGE_AUTH_KEY) || safeStorageGet('balba_kpi_auth_v1');
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 async function handleLogin() {
   const passcode = document.getElementById('loginPasscode').value.trim();
-  const apiUrl = document.getElementById('gasUrlInput').value.trim() || DEFAULT_GAS_API_URL;
+  const apiUrl = (document.getElementById('gasUrlInput').value.trim() || DEFAULT_GAS_API_URL).trim().replace(/\/exec\/exec$/i, '/exec');
 
   if (!selectedLoginStore) return showToast('所属ストアを選択してください', 'error');
   if (!selectedLoginStaff) return showToast('個人名を選択してください', 'error');
@@ -280,8 +319,8 @@ async function handleLogin() {
   try {
     const data = await apiCall({ action: 'init' });
     state.master = data;
-    localStorage.setItem(STORAGE_AUTH_KEY, JSON.stringify(state.user));
-    localStorage.setItem(STORAGE_URL_KEY, apiUrl);
+    safeStorageSet(STORAGE_AUTH_KEY, JSON.stringify(state.user));
+    safeStorageSet(STORAGE_URL_KEY, apiUrl);
     enterApp();
   } catch (err) {
     state.user = null;
@@ -302,7 +341,6 @@ function enterApp() {
   state.entry.periodType = 'day';
   state.entry.periodKey = today;
 
-  // 集計の初期ストア設定（本社・ウェブは週集計のフクイを初期表示）
   const isNormalStore = state.master.summaryStores.includes(state.user.store);
   state.summary.periodType = isNormalStore ? 'day' : 'week';
   state.summary.periodKey = isNormalStore ? today : getBalbaWeekKey(today);
@@ -315,7 +353,6 @@ function enterApp() {
   state.yearly.viewStore = state.master.compareStores.includes(state.user.store)
     ? state.user.store : state.master.summaryStores[0];
 
-  // 本社ログイン時は「ストア比較」または「ストア集計」を初期表示すると便利
   if (state.user.store === '◼️本社') {
     document.getElementById('hqNotice').classList.remove('hidden');
     document.getElementById('entryContainer').classList.add('hidden');
@@ -342,7 +379,6 @@ function bindAppEvents() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  // 記入タブ：実績/目標切替
   document.querySelectorAll('[data-entry-mode]').forEach(btn => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.entryMode;
@@ -370,7 +406,6 @@ function bindAppEvents() {
   });
   document.getElementById('saveEntryBtn').addEventListener('click', saveCurrentEntry);
 
-  // ストア集計タブ
   document.querySelectorAll('[data-sum-period]').forEach(btn => {
     btn.addEventListener('click', () => {
       const p = btn.dataset.sumPeriod;
@@ -399,7 +434,6 @@ function bindAppEvents() {
     loadSummaryData();
   });
 
-  // ストア比較タブ
   document.querySelectorAll('[data-cmp-period]').forEach(btn => {
     btn.addEventListener('click', () => {
       state.compare.periodType = btn.dataset.cmpPeriod;
@@ -417,7 +451,6 @@ function bindAppEvents() {
     loadCompareData();
   });
 
-  // 年間タブ
   document.getElementById('yearPrevBtn').addEventListener('click', () => { state.yearly.year--; loadYearlyData(); });
   document.getElementById('yearNextBtn').addEventListener('click', () => { state.yearly.year++; loadYearlyData(); });
 }
@@ -482,12 +515,11 @@ async function loadEntryData() {
   document.getElementById('entryPeriodLabel').textContent = disp.main;
   document.getElementById('entryPeriodSub').textContent = disp.sub;
 
-  // 翌月自動選択ヒント
   const hintEl = document.getElementById('entryAutoHint');
   if (mode === 'target' && periodType === 'month') {
     const dm = getDefaultTargetMonth();
     if (dm.autoNext && dm.ym === periodKey) {
-      hintEl.textContent = '📅 前月の最終水曜以降のため、翌月目標を自動で選択しています。';
+      hintEl.textContent = '前月の最終水曜以降のため、翌月目標を自動で選択しています。';
       hintEl.classList.remove('hidden');
     } else {
       hintEl.classList.add('hidden');
@@ -509,6 +541,7 @@ async function loadEntryData() {
     });
     state.entry.draft = {};
     state.entry.todayPlans = data.todayPlans || [];
+    state.entry.itemTargets = data.itemTargets || {};
 
     if (mode === 'actual') {
       initActualDraft(data.values || {});
@@ -535,8 +568,8 @@ function renderTodayPlans() {
   }
   box.classList.remove('hidden');
   box.innerHTML = `
-    <details open>
-      <summary>📌 本日の週目標・実施予定（${plans.length}件）</summary>
+    <details>
+      <summary>本日の週目標・実施予定まとめ（${plans.length}件）</summary>
       ${plans.map(p => {
         const e = p.entry || {};
         const parts = [e.time, e.staff, e.who ? `対象:${e.who}` : '', e.what, e.why ? `理由:${e.why}` : '', e.how, e.amount ? `¥${Number(e.amount).toLocaleString()}` : ''].filter(Boolean);
@@ -546,7 +579,241 @@ function renderTodayPlans() {
   `;
 }
 
-// --- 実績ドラフト初期化＆フォーム描画 ---
+// ==============================================================================
+// 各項目上部に「週目標・月目標」を表示するフォーマッター
+// ==============================================================================
+function renderItemTargetsBoxHtml(m) {
+  const tBucket = state.entry.itemTargets && state.entry.itemTargets[m.item_id];
+  if (!tBucket) return '';
+
+  const showWeek = (state.entry.periodType === 'day' || state.entry.periodType === 'week');
+  const weekList = showWeek ? (tBucket.week || []) : [];
+  const monthList = tBucket.month || [];
+
+  const rowsHtml = [];
+  weekList.forEach(t => {
+    const body = formatTargetReferenceBody(t, 'week');
+    if (body) {
+      rowsHtml.push(`
+        <div class="target-ref-row">
+          <span class="target-pill week">週目標</span>
+          <div class="target-ref-body">${body}</div>
+        </div>
+      `);
+    }
+  });
+  monthList.forEach(t => {
+    const body = formatTargetReferenceBody(t, 'month');
+    if (body) {
+      rowsHtml.push(`
+        <div class="target-ref-row">
+          <span class="target-pill month">月目標</span>
+          <div class="target-ref-body">${body}</div>
+        </div>
+      `);
+    }
+  });
+
+  if (rowsHtml.length === 0) return '';
+  return `<div class="field-target-box">${rowsHtml.join('')}</div>`;
+}
+
+function formatPlanEntryLine(e) {
+  if (!e) return '';
+  return [
+    e.time,
+    e.staff,
+    e.who ? `${e.who}` : '',
+    e.what,
+    e.why ? `(${e.why})` : '',
+    e.how,
+    (e.amount !== undefined && e.amount !== '') ? `¥${Number(e.amount).toLocaleString()}` : ''
+  ].filter(Boolean).join(' / ');
+}
+
+function formatTargetReferenceBody(t, pType) {
+  const ui = t.ui_type;
+  const det = t.detail;
+
+  // 1. 売上（ストア＋スタッフ別）
+  if (ui === 'sales_store_staff') {
+    const storeVal = (det && det.store !== undefined && det.store !== '') ? det.store : t.total_number;
+    const staffObj = (det && det.staff) || {};
+    const storeMembers = getStoreSalesStaff(state.user.store);
+    const staffKeys = [...storeMembers, ...Object.keys(staffObj).filter(k => !storeMembers.includes(k))];
+    const staffParts = staffKeys
+      .filter(k => staffObj[k] !== '' && staffObj[k] !== undefined && staffObj[k] !== null)
+      .map(k => `${escHtml(k)}: ${formatNum(staffObj[k], '円')}`);
+    if ((storeVal === '' || storeVal === null || storeVal === undefined) && staffParts.length === 0) return '';
+    return `
+      <div><strong>ストア売上: ${formatNum(storeVal, '円')}</strong></div>
+      ${staffParts.length ? `<div class="target-ref-sub">${staffParts.join(' ／ ')}</div>` : ''}
+    `;
+  }
+
+  // 2. 単一数値・パーセント
+  if (ui === 'simple_number' || ui === 'simple_percent') {
+    if (t.total_number === '' || t.total_number === null || t.total_number === undefined) return '';
+    return `<strong>${formatNum(t.total_number, t.unit)}</strong>`;
+  }
+
+  // 3. 単一テキスト
+  if (ui === 'simple_text') {
+    if (!t.memo || !t.memo.trim()) return '';
+    return `<div>${escHtml(t.memo).replace(/\n/g, '<br>')}</div>`;
+  }
+
+  // 4. 成る活（平日・土日目標）
+  if (ui === 'narukatsu_target') {
+    if (!det || (det.weekday === '' && det.weekend === '')) return '';
+    return `<strong>平日平均: ${det.weekday !== '' ? escHtml(det.weekday) + '人' : '—'} ／ 土日平均: ${det.weekend !== '' ? escHtml(det.weekend) + '人' : '—'}</strong>`;
+  }
+
+  // 5. 男女顧客種別12区分 / 顧客種別6区分
+  if (ui === 'split_12' || ui === 'split_6') {
+    if (!det) return '';
+    const unit = ui === 'split_12' ? '人' : '円';
+    const entries = Object.entries(det).filter(([, v]) => v !== '' && v !== null && Number(v) !== 0);
+    if (entries.length === 0 && (t.total_number === '' || t.total_number === null)) return '';
+    let head = `<strong>合計: ${formatNum(t.total_number, unit)}</strong>`;
+    if (ui === 'split_12') {
+      const segs = state.master.genderSegments;
+      const mSum = segs.slice(0, 6).reduce((a, k) => a + (Number(det[k]) || 0), 0);
+      const fSum = segs.slice(6, 12).reduce((a, k) => a + (Number(det[k]) || 0), 0);
+      head += ` <span class="target-ref-sub">（男性 ${mSum.toLocaleString()}人 ／ 女性 ${fSum.toLocaleString()}人）</span>`;
+    }
+    const detailList = entries.map(([k, v]) => `${escHtml(k)}: ${formatNum(v, unit)}`).join('、');
+    return `<div>${head}</div>${detailList ? `<details class="target-ref-details"><summary>区分別内訳を見る</summary><div class="target-ref-sub">${detailList}</div></details>` : ''}`;
+  }
+
+  // 6. 単一数値リスト（行コールイベント別）
+  if (ui === 'item_metric_list') {
+    const rows = (det && det.rows) || [];
+    if (rows.length === 0) return '';
+    const listHtml = rows.map(r => `・${escHtml(r.name || '未記入')}: ${formatNum(r.val, t.unit)}`).join('<br>');
+    return `<div><strong>合計: ${formatNum(t.total_number, t.unit)}</strong></div><div class="target-ref-sub">${listHtml}</div>`;
+  }
+
+  // 7. 2項目リスト（モノレコメンド・販売企画・販売イベント）
+  if (ui === 'item_dual_metric_list') {
+    const rows = (det && det.rows) || [];
+    if (rows.length === 0) return '';
+    const mainVal = t.isSecondLink
+      ? `合計金額: ${formatNum(t.total_number_2, '円')}`
+      : `合計点数: ${formatNum(t.total_number, '点')}`;
+    const listHtml = rows.map(r => {
+      const valStr = t.isSecondLink ? formatNum(r.val2, '円') : `${formatNum(r.val1, '点')} / ${formatNum(r.val2, '円')}`;
+      return `・${escHtml(r.name || '未記入')}: ${valStr}`;
+    }).join('<br>');
+    return `<div><strong>${mainVal}</strong></div><div class="target-ref-sub">${listHtml}</div>`;
+  }
+
+  // 8. 納車納品
+  if (ui === 'delivery_amount') {
+    const rows = (det && det.rows) || [];
+    if (rows.length === 0) return '';
+    const listHtml = rows.map(r => `・${escHtml(r.who || '未記入')} / ${escHtml(r.what || '')} (${formatNum(r.amount, '円')})`).join('<br>');
+    return `<div><strong>累計納品金額: ${formatNum(t.total_number, '円')}</strong></div><div class="target-ref-sub">${listHtml}</div>`;
+  }
+
+  // 9. 日別予定・個別モノレコ・個別コトレコ
+  if (ui === 'daily_schedule' || ui === 'customer_amount' || ui === 'customer_plan') {
+    const hasAmt = (ui === 'customer_amount');
+    // 週目標（日別構造）
+    if (pType === 'week' && det && det.days) {
+      const todayKey = state.entry.periodType === 'day' ? state.entry.periodKey : '';
+      const todayList = todayKey ? (det.days[todayKey] || []) : [];
+      const allDays = Object.keys(det.days).sort().filter(k => (det.days[k] || []).length > 0);
+      if (allDays.length === 0) return '';
+
+      let html = hasAmt ? `<div><strong>週累計目標: ${formatNum(t.total_number, '円')}</strong></div>` : '';
+      if (todayList.length > 0) {
+        html += `<div class="target-ref-today">本日の予定: ${todayList.map(e => escHtml(formatPlanEntryLine(e))).join('<br>')}</div>`;
+      }
+      const allLines = allDays.map(ymd => {
+        const md = ymd.slice(5).replace('-', '/');
+        const itemsTxt = det.days[ymd].map(e => escHtml(formatPlanEntryLine(e))).join(' ／ ');
+        return `・${md}: ${itemsTxt}`;
+      }).join('<br>');
+
+      if (state.entry.periodType === 'day') {
+        html += `<details class="target-ref-details"><summary>今週の全予定を見る（${allDays.length}日分）</summary><div class="target-ref-sub">${allLines}</div></details>`;
+      } else {
+        html += `<div class="target-ref-sub">${allLines}</div>`;
+      }
+      return html;
+    }
+
+    // 月目標（一覧構造）
+    if (det && Array.isArray(det.rows) && det.rows.length > 0) {
+      const header = hasAmt ? `<div><strong>月累計目標: ${formatNum(t.total_number, '円')}</strong></div>` : '';
+      const lines = det.rows.map(r => `・${escHtml(formatPlanEntryLine(r))}`).join('<br>');
+      if (det.rows.length <= 3) {
+        return `${header}<div class="target-ref-sub">${lines}</div>`;
+      }
+      return `${header}<details class="target-ref-details"><summary>対象リストを見る（${det.rows.length}件）</summary><div class="target-ref-sub">${lines}</div></details>`;
+    }
+  }
+
+  return '';
+}
+
+// ==============================================================================
+// 売上（ストア＋所属スタッフ別）共通ウィジェット
+// ==============================================================================
+function renderSalesStoreStaffHtml(fieldKey, salesObj, storeName) {
+  const members = getStoreSalesStaff(storeName);
+  const storeVal = (salesObj && salesObj.store !== undefined && salesObj.store !== null) ? salesObj.store : '';
+  const staffMap = (salesObj && salesObj.staff) || {};
+
+  if (members.length === 0) {
+    // 🟪ウェブ等：ストア売上のみ
+    return `
+      <div class="num-input-wrap">
+        <input type="number" inputmode="numeric" class="input-field sales-store-input" data-id="${fieldKey}" value="${escHtml(storeVal)}" placeholder="売上を入力" />
+        <span class="unit-label">円</span>
+      </div>
+    `;
+  }
+
+  const staffSum = members.reduce((acc, s) => acc + (Number(staffMap[s]) || 0), 0);
+  return `
+    <div class="sales-group-box">
+      <div class="sales-store-row">
+        <label class="sales-sub-label">ストア売上（${escHtml(storeName)} 全体）</label>
+        <div class="num-input-wrap">
+          <input type="number" inputmode="numeric" class="input-field sales-store-input" data-id="${fieldKey}" value="${escHtml(storeVal)}" placeholder="ストア全体の売上" />
+          <span class="unit-label">円</span>
+        </div>
+      </div>
+      <label class="sales-sub-label">スタッフ別売上（個別記入）</label>
+      <div class="sales-staff-grid">
+        ${members.map(s => `
+          <div class="sales-staff-cell">
+            <label>${escHtml(s)}</label>
+            <input type="number" inputmode="numeric" class="input-field sales-staff-input" data-id="${fieldKey}" data-staff="${escHtml(s)}" value="${escHtml(staffMap[s] ?? '')}" placeholder="0" />
+          </div>
+        `).join('')}
+      </div>
+      <div class="sales-ref-bar" id="salesref-${fieldKey}">
+        <span>スタッフ売上合計（参考）</span>
+        <span>${staffSum.toLocaleString('ja-JP')}円</span>
+      </div>
+    </div>
+  `;
+}
+
+function updateSalesRefBar(fieldKey, staffMap, storeName) {
+  const bar = document.getElementById('salesref-' + fieldKey);
+  if (!bar) return;
+  const members = getStoreSalesStaff(storeName);
+  const staffSum = members.reduce((acc, s) => acc + (Number(staffMap[s]) || 0), 0);
+  bar.innerHTML = `<span>スタッフ売上合計（参考）</span><span>${staffSum.toLocaleString('ja-JP')}円</span>`;
+}
+
+// ==============================================================================
+// 実績ドラフト初期化＆フォーム描画
+// ==============================================================================
 function getVisibleActualItems() {
   const { periodType } = state.entry;
   const isWeb = state.user.store === '🟪ウェブ';
@@ -561,9 +828,22 @@ function getVisibleActualItems() {
 function initActualDraft(values) {
   getVisibleActualItems().forEach(m => {
     const v = values[m.item_id] || { num_value: '', detail_value: '' };
-    if (m.input_type === 'split_12' || m.input_type === 'split_6') {
+    if (m.item_id === 'sales_total') {
+      let storeVal = v.num_value === '' ? '' : v.num_value;
+      let staffObj = {};
+      if (v.detail_value) {
+        try {
+          const parsed = JSON.parse(v.detail_value);
+          if (parsed && typeof parsed === 'object') {
+            if (parsed.store !== undefined) storeVal = parsed.store;
+            if (parsed.staff && typeof parsed.staff === 'object') staffObj = parsed.staff;
+          }
+        } catch (e) {}
+      }
+      state.entry.draft[m.item_id] = { sales: { store: storeVal, staff: staffObj } };
+    } else if (m.input_type === 'split_12' || m.input_type === 'split_6') {
       let obj = {};
-      try { obj = v.detail_value ? JSON.parse(v.detail_value) : {}; } catch {}
+      try { obj = v.detail_value ? JSON.parse(v.detail_value) : {}; } catch (e) {}
       state.entry.draft[m.item_id] = { split: obj };
     } else if (m.input_type === 'number' || m.input_type === 'percent' || m.input_type === 'narukatsu') {
       state.entry.draft[m.item_id] = { num: v.num_value === '' ? '' : v.num_value };
@@ -605,6 +885,11 @@ function renderActualForm() {
 function isActualFilled(m) {
   const d = state.entry.draft[m.item_id];
   if (!d) return false;
+  if (d.sales) {
+    const hasStore = d.sales.store !== '' && d.sales.store !== undefined && d.sales.store !== null;
+    const hasStaff = Object.values(d.sales.staff || {}).some(v => v !== '' && v !== undefined && v !== null);
+    return hasStore || hasStaff;
+  }
   if (m.input_type === 'split_12' || m.input_type === 'split_6') {
     return Object.values(d.split || {}).some(v => v !== '' && v !== undefined && v !== null);
   }
@@ -618,16 +903,21 @@ function renderActualFieldHtml(m) {
     ? `<span class="scope-tag staff">${m.scope_store ? 'ストア＋個人' : '個人'}</span>`
     : `<span class="scope-tag">ストア</span>`;
 
+  // 各項目上部に週・月目標を表示
+  const targetBoxHtml = renderItemTargetsBoxHtml(m);
+
   let body = '';
-  if (m.input_type === 'split_12') {
+  if (m.item_id === 'sales_total') {
+    body = renderSalesStoreStaffHtml(m.item_id, d.sales || { store: '', staff: {} }, state.user.store);
+  } else if (m.input_type === 'split_12') {
     body = renderSplit12Html(m.item_id, d.split || {}, '人');
   } else if (m.input_type === 'split_6') {
     body = renderSplit6Html(m.item_id, d.split || {}, '円');
   } else if (m.input_type === 'narukatsu') {
     const dow = parseYmd(state.entry.periodKey).getDay();
     let dayHint = '';
-    if ([2, 3, 4].includes(dow)) dayHint = '<p class="hint-text">✅ 平日（火・水・木）の成る活として平均集計されます</p>';
-    else if (dow === 6 || dow === 0) dayHint = '<p class="hint-text">✅ 土日の成る活として平均集計されます</p>';
+    if ([2, 3, 4].includes(dow)) dayHint = '<p class="hint-text">平日（火・水・木）の成る活として平均集計されます</p>';
+    else if (dow === 6 || dow === 0) dayHint = '<p class="hint-text">土日の成る活として平均集計されます</p>';
     else dayHint = '<p class="hint-text">※ 成る活は通常 火・水・木・土・日 に記入します</p>';
     body = `
       <div class="num-input-wrap">
@@ -655,6 +945,7 @@ function renderActualFieldHtml(m) {
         <span class="field-title">${escHtml(m.item_name)}</span>
         ${scopeTag}
       </div>
+      ${targetBoxHtml}
       ${body}
     </div>
   `;
@@ -674,9 +965,9 @@ function renderSplit12Html(id, obj, unit) {
     </div>
   `;
   return `
-    <div class="split-section-title">👨 男性</div>
+    <div class="split-section-title">男性</div>
     <div class="split-grid">${male.map(cell).join('')}</div>
-    <div class="split-section-title">👩 女性</div>
+    <div class="split-section-title">女性</div>
     <div class="split-grid">${female.map(cell).join('')}</div>
     <div class="auto-sum-bar" id="sumbar-${id}">
       <span>男性計: ${mSum.toLocaleString()}${unit}</span>
@@ -705,6 +996,24 @@ function renderSplit6Html(id, obj, unit) {
 }
 
 function attachActualFieldEvents(area) {
+  area.querySelectorAll('.sales-store-input').forEach(inp => {
+    inp.addEventListener('input', () => {
+      const id = inp.dataset.id;
+      if (!state.entry.draft[id]) state.entry.draft[id] = { sales: { store: '', staff: {} } };
+      state.entry.draft[id].sales.store = inp.value;
+      updateCatBadges(area, getVisibleActualItems(), isActualFilled);
+    });
+  });
+  area.querySelectorAll('.sales-staff-input').forEach(inp => {
+    inp.addEventListener('input', () => {
+      const id = inp.dataset.id;
+      const st = inp.dataset.staff;
+      if (!state.entry.draft[id]) state.entry.draft[id] = { sales: { store: '', staff: {} } };
+      state.entry.draft[id].sales.staff[st] = inp.value;
+      updateSalesRefBar(id, state.entry.draft[id].sales.staff, state.user.store);
+      updateCatBadges(area, getVisibleActualItems(), isActualFilled);
+    });
+  });
   area.querySelectorAll('.act-num-input').forEach(inp => {
     inp.addEventListener('input', () => {
       state.entry.draft[inp.dataset.id] = { num: inp.value };
@@ -744,7 +1053,9 @@ function updateSplitSumBar(id, obj) {
   }
 }
 
-// --- 目標ドラフト初期化＆フォーム描画（5 UIパターン対応） ---
+// ==============================================================================
+// 目標ドラフト初期化＆フォーム描画
+// ==============================================================================
 function getVisibleTargetItems() {
   const { periodType } = state.entry;
   const isWeb = state.user.store === '🟪ウェブ';
@@ -759,9 +1070,13 @@ function initTargetDraft(values) {
   getVisibleTargetItems().forEach(m => {
     const v = values[m.target_id] || {};
     let parsed = null;
-    try { parsed = v.detail_json ? JSON.parse(v.detail_json) : null; } catch {}
+    try { parsed = v.detail_json ? JSON.parse(v.detail_json) : null; } catch (e) {}
 
-    if (m.ui_type === 'simple_number' || m.ui_type === 'simple_percent') {
+    if (m.target_id === 't_sales_total') {
+      const storeVal = (parsed && parsed.store !== undefined) ? parsed.store : (v.total_number ?? '');
+      const staffObj = (parsed && parsed.staff && typeof parsed.staff === 'object') ? parsed.staff : {};
+      state.entry.draft[m.target_id] = { sales: { store: storeVal, staff: staffObj } };
+    } else if (m.ui_type === 'simple_number' || m.ui_type === 'simple_percent') {
       state.entry.draft[m.target_id] = { num: v.total_number ?? '' };
     } else if (m.ui_type === 'simple_text') {
       state.entry.draft[m.target_id] = { text: v.memo || '' };
@@ -791,6 +1106,11 @@ function initTargetDraft(values) {
 function isTargetFilled(m) {
   const d = state.entry.draft[m.target_id];
   if (!d) return false;
+  if (d.sales) {
+    const hasStore = d.sales.store !== '' && d.sales.store !== undefined && d.sales.store !== null;
+    const hasStaff = Object.values(d.sales.staff || {}).some(v => v !== '' && v !== undefined && v !== null);
+    return hasStore || hasStaff;
+  }
   if (d.num !== undefined) return d.num !== '';
   if (d.text !== undefined) return !!d.text.trim();
   if (d.weekday !== undefined) return d.weekday !== '' || d.weekend !== '';
@@ -844,6 +1164,23 @@ function renderTargetWidget(m) {
   const id = m.target_id;
   const area = document.getElementById('entryFormArea');
   const onChange = () => updateCatBadges(area, getVisibleTargetItems(), isTargetFilled);
+
+  // 売上目標（ストア＋所属スタッフ別）
+  if (m.target_id === 't_sales_total') {
+    container.innerHTML = renderSalesStoreStaffHtml(id, d.sales || { store: '', staff: {} }, state.user.store);
+    const sInp = container.querySelector('.sales-store-input');
+    if (sInp) {
+      sInp.addEventListener('input', () => { d.sales.store = sInp.value; onChange(); });
+    }
+    container.querySelectorAll('.sales-staff-input').forEach(inp => {
+      inp.addEventListener('input', () => {
+        d.sales.staff[inp.dataset.staff] = inp.value;
+        updateSalesRefBar(id, d.sales.staff, state.user.store);
+        onChange();
+      });
+    });
+    return;
+  }
 
   if (m.ui_type === 'simple_number' || m.ui_type === 'simple_percent') {
     const step = m.ui_type === 'simple_percent' ? '0.1' : '1';
@@ -1021,7 +1358,6 @@ function renderTargetWidget(m) {
     return;
   }
 
-  // 月次：個別モノレコ / 個別コトレコ（一覧形式）
   if ((m.ui_type === 'customer_amount' || m.ui_type === 'customer_plan') && state.entry.periodType === 'month') {
     const fields = m.config.monthFields || ['staff', 'who', 'what', 'why'];
     const hasAmt = m.ui_type === 'customer_amount';
@@ -1050,7 +1386,6 @@ function renderTargetWidget(m) {
     return;
   }
 
-  // 週次：日別予定リスト（daily_schedule / customer_amount(week) / customer_plan(week)）
   const weekDates = getWeekDates(state.entry.periodKey);
   const activeYmd = state.entry.activeDays[id] || weekDates[0].ymd;
   const daysObj = d.days || {};
@@ -1136,7 +1471,9 @@ function renderDynamicEntryCardHtml(row, idx, fields) {
   `;
 }
 
-// --- 保存処理 ---
+// ==============================================================================
+// 保存処理
+// ==============================================================================
 async function saveCurrentEntry() {
   const { mode, periodType, periodKey, draft } = state.entry;
   showLoading('スプレッドシートへ保存中...');
@@ -1144,6 +1481,16 @@ async function saveCurrentEntry() {
     if (mode === 'actual') {
       const items = getVisibleActualItems().map(m => {
         const d = draft[m.item_id] || {};
+        if (m.item_id === 'sales_total' && d.sales) {
+          const storeVal = d.sales.store ?? '';
+          const staffObj = d.sales.staff || {};
+          const hasAny = (storeVal !== '') || Object.values(staffObj).some(v => v !== '' && v !== undefined && v !== null);
+          return {
+            item_id: m.item_id,
+            num_value: storeVal,
+            detail_value: hasAny ? JSON.stringify({ store: storeVal, staff: staffObj }) : ''
+          };
+        }
         if (m.input_type === 'split_12' || m.input_type === 'split_6') {
           const total = Object.values(d.split || {}).reduce((a, v) => a + (Number(v) || 0), 0);
           const hasAny = Object.values(d.split || {}).some(v => v !== '' && v !== undefined);
@@ -1163,7 +1510,13 @@ async function saveCurrentEntry() {
       const items = getVisibleTargetItems().map(m => {
         const d = draft[m.target_id] || {};
         let n1 = '', n2 = '', detail_json = '', memo = '';
-        if (m.ui_type === 'simple_number' || m.ui_type === 'simple_percent') {
+        if (m.target_id === 't_sales_total' && d.sales) {
+          const storeVal = d.sales.store ?? '';
+          const staffObj = d.sales.staff || {};
+          const hasAny = (storeVal !== '') || Object.values(staffObj).some(v => v !== '' && v !== undefined && v !== null);
+          n1 = storeVal;
+          detail_json = hasAny ? JSON.stringify({ store: storeVal, staff: staffObj }) : '';
+        } else if (m.ui_type === 'simple_number' || m.ui_type === 'simple_percent') {
           n1 = d.num ?? '';
         } else if (m.ui_type === 'simple_text') {
           memo = d.text || '';
@@ -1238,12 +1591,11 @@ async function loadSummaryData() {
   const { periodType, periodKey, viewStore } = state.summary;
   document.querySelectorAll('[data-sum-period]').forEach(b => b.classList.toggle('active', b.dataset.sumPeriod === periodType));
 
-  // ストア切替バー（日は非表示・ロック、週と月は全3ストア切替可）
   const storeBar = document.getElementById('summaryStoreBar');
   const accessNotice = document.getElementById('sumAccessNotice');
   if (periodType === 'day') {
     storeBar.classList.add('hidden');
-    accessNotice.textContent = `🔒 日集計はログイン本人（${state.user.store} / ${state.user.staff}）のデータのみ表示されます。`;
+    accessNotice.textContent = `日集計はログイン本人（${state.user.store} / ${state.user.staff}）のデータのみ表示されます。`;
     accessNotice.classList.remove('hidden');
   } else {
     storeBar.classList.remove('hidden');
@@ -1299,7 +1651,6 @@ function renderSummaryContent(data) {
 }
 
 function renderSummaryItemHtml(it, periodType) {
-  // 1. 成る活（週：推移＋平日/土日平均、月：平日/土日平均）
   if (it.input_type === 'narukatsu') {
     const n = it.narukatsuData || {};
     if (periodType === 'day') {
@@ -1341,7 +1692,6 @@ function renderSummaryItemHtml(it, periodType) {
       </div>`;
   }
 
-  // 2. 男女顧客種別来店数 / 顧客種別売上
   if (it.input_type === 'split_12' || it.input_type === 'split_6') {
     const segs = (it.splitData && it.splitData.segments) || [];
     const pct = (it.target && it.value !== null) ? Math.round((it.value / it.target) * 100) : null;
@@ -1363,18 +1713,24 @@ function renderSummaryItemHtml(it, periodType) {
       </div>`;
   }
 
-  // 3. 数値・パーセント項目
   if (it.input_type === 'number' || it.input_type === 'percent') {
     const pct = (it.target && it.target > 0 && it.value !== null) ? Math.round((it.value / it.target) * 100) : null;
     const barCls = pct === null ? '' : (pct >= 100 ? 'ok' : pct < 70 ? 'warn' : '');
+    const titleLabel = it.item_id === 'sales_total' ? '売上（ストア全体）' : it.item_name;
     const staffHtml = (it.staffBreakdown && it.staffBreakdown.length > 0) ? `
       <div class="staff-mini-list">
-        ${it.staffBreakdown.map(sb => `
-          <div class="staff-mini-row">
-            <span>👤 ${escHtml(sb.staff)}</span>
-            <strong>${formatNum(sb.actual, it.unit)}${sb.target !== null ? ` <span class="hint-text">/ 目標 ${formatNum(sb.target, it.unit)}</span>` : ''}</strong>
-          </div>
-        `).join('')}
+        ${it.staffBreakdown.map(sb => {
+          const spct = (sb.target && sb.target > 0 && sb.actual !== null) ? Math.round((sb.actual / sb.target) * 100) : null;
+          return `
+            <div class="staff-mini-row">
+              <span>${escHtml(sb.staff)}</span>
+              <strong>
+                ${formatNum(sb.actual, it.unit)}
+                ${sb.target !== null ? ` <span class="hint-text">/ 目標 ${formatNum(sb.target, it.unit)}</span>` : ''}
+                ${spct !== null ? ` <span class="cell-pct ${spct >= 100 ? 'ok' : ''}">${spct}%</span>` : ''}
+              </strong>
+            </div>`;
+        }).join('')}
       </div>` : '';
     const histHtml = (it.entries && it.entries.length > 0) ? `
       <div class="entry-log-list">
@@ -1384,7 +1740,7 @@ function renderSummaryItemHtml(it, periodType) {
     return `
       <div class="field-block">
         <div class="kpi-top">
-          <span class="kpi-name">${escHtml(it.item_name)}</span>
+          <span class="kpi-name">${escHtml(titleLabel)}</span>
           <span class="kpi-val">${formatNum(it.value, it.unit)}</span>
         </div>
         ${it.target !== null ? `
@@ -1399,7 +1755,6 @@ function renderSummaryItemHtml(it, periodType) {
       </div>`;
   }
 
-  // 4. 文字・PDCA項目（期間内全履歴）
   const entries = it.entries || [];
   return `
     <div class="field-block">
@@ -1484,7 +1839,7 @@ function renderCompareTable(data) {
 }
 
 // ==============================================================================
-// タブ4：年間レビュー（1月〜12月振り返り）
+// タブ4：年間レビュー
 // ==============================================================================
 async function loadYearlyData() {
   document.getElementById('yearLabel').textContent = `${state.yearly.year}年`;
@@ -1596,9 +1951,15 @@ function updateCatBadges(root, items, checkFn) {
 }
 
 // ==============================================================================
-// 起動
+// 安全な起動（DOM準備済みでも確実に初期化）
 // ==============================================================================
-document.addEventListener('DOMContentLoaded', () => {
+function bootApp() {
   initLoginUI();
   bindAppEvents();
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootApp);
+} else {
+  bootApp();
+}
