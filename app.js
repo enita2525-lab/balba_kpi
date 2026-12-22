@@ -1,204 +1,271 @@
 /**
- * バルバワークス 業務数値管理ウェブアプリ - フロントエンド (app.js v3)
+ * バルバワークス 業務数値管理システム v2 — フロントエンド (app.js)
  *
- * 【設定方法】
- * 下の DEFAULT_GAS_API_URL に、GASのウェブアプリURL（末尾が /exec）を貼り付けて保存してください。
+ * 【最初に設定する場所】
+ * 下の DEFAULT_GAS_API_URL に、Google Apps Script をウェブアプリとしてデプロイした際の
+ * URL（末尾が /exec のもの）を貼り付けて GitHub Pages にアップロードしてください。
  */
-const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxtAhM-CEsmOM7up49Hq5VdW7b9UCRYg7z8y8zZzZidohqF7CwDv5o6pxxwZLxmX8_Z/exec';
+const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbzGFcJhz9hITWV5xUx4dJ7j9zXgTf-eX_AwR3MDxjmaeZUMnpjm8uM083epM4Rc0IBtFQ/exec';
 
-const STORAGE_AUTH_KEY = 'balba_kpi_auth_v2';
-const STORAGE_URL_KEY = 'balba_kpi_gas_url_v2';
+const STORAGE_KEYS = {
+  API_URL: 'balba_kpi_v2_api_url',
+  SESSION: 'balba_kpi_v2_session'
+};
 
-const FALLBACK_STORES = ['🟦フクイ', '🟧イシカワ', '🟨タカオカ', '🟪ウェブ', '◼️本社'];
-const FALLBACK_STAFF = ['黒川', '三好', '寺本', '橋本', '和郎', '智子', '正一', 'みどり', '谷江', 'BOSS'];
-const FALLBACK_STORE_STAFF_MAP = {
+const DEFAULT_STORE_STAFF = {
   '🟦フクイ': ['三好', '黒川', '寺本'],
   '🟧イシカワ': ['和郎', '橋本', '智子'],
   '🟨タカオカ': ['正一', 'みどり'],
-  '🟪ウェブ': [],
-  '◼️本社': []
+  '🟪ウェブ': ['谷江'],
+  '◼️本社': ['BOSS', '谷江']
 };
-const DOW_JP = ['日', '月', '火', '水', '木', '金', '土'];
 
-const FIELD_LABELS = {
-  time: '何時に',
-  staff: 'スタッフ名',
+const DEFAULT_ALL_STAFFS = ['黒川', '三好', '寺本', '橋本', '和郎', '智子', '正一', 'みどり', '谷江', 'BOSS'];
+
+const DEFAULT_NARUKATSU_AREAS = {
+  '🟦フクイ': ['フクイ', 'サカイ', 'オクエツ', 'エチゼン', 'ツルガ', 'ナガハマ'],
+  '🟧イシカワ': ['カナザワ', 'ハクサン'],
+  '🟨タカオカ': ['タカオカ', 'ナント', 'トヤマ']
+};
+
+const ROW_SCHEMAS = {
+  rows_staff_customer_amount: {
+    addLabel: '＋ 明細を追加',
+    sumField: 'amount',
+    sumUnit: '円',
+    linkedAutoId: {
+      mono_kobetsu_content: 'mono_kobetsu_amount',
+      delivery_content: 'delivery_amount'
+    },
+    fields: [
+      { key: 'staff', label: 'スタッフ名', type: 'staff' },
+      { key: 'customer', label: '顧客名', type: 'text', placeholder: '例：山田様' },
+      { key: 'what', label: '何を', type: 'text', placeholder: '商品・車種・内容', wide: true },
+      { key: 'amount', label: '金額（円）', type: 'number', placeholder: '0' },
+      { key: 'result', label: '結果', type: 'text', placeholder: '成約 / 検討中 / 納車完了など', wide: true }
+    ]
+  },
+  rows_staff_customer: {
+    addLabel: '＋ 明細を追加',
+    fields: [
+      { key: 'staff', label: 'スタッフ名', type: 'staff' },
+      { key: 'customer', label: '顧客名', type: 'text', placeholder: '例：佐藤様' },
+      { key: 'what', label: '何を', type: 'text', placeholder: '提案・連絡内容', wide: true },
+      { key: 'result', label: '結果', type: 'text', placeholder: '反応・次回アクション', wide: true }
+    ]
+  },
+  rows_sns: {
+    addLabel: '＋ SNS投稿を追加',
+    sumField: 'minutes',
+    sumUnit: '分',
+    fields: [
+      { key: 'staff', label: 'スタッフ名', type: 'staff' },
+      { key: 'title', label: 'タイトル', type: 'text', placeholder: '投稿・リール・記事タイトル', wide: true },
+      { key: 'minutes', label: 'かかった時間（分）', type: 'number', placeholder: '例：30' }
+    ]
+  },
+  rows_prep: {
+    addLabel: '＋ 実施内容を追加',
+    fields: [
+      { key: 'staff', label: 'スタッフ名', type: 'staff' },
+      { key: 'what', label: '何を', type: 'text', placeholder: '準備・整備・POP作成など', wide: true },
+      { key: 'result', label: '結果', type: 'text', placeholder: '完了 / 進捗状況など', wide: true }
+    ]
+  },
+  rows_workshop: {
+    addLabel: '＋ 工房作業を追加',
+    sumField: 'actualMin',
+    sumTargetField: 'targetMin',
+    sumUnit: '分',
+    fields: [
+      { key: 'owner', label: '誰の', type: 'text', placeholder: '顧客名 / 在庫車' },
+      { key: 'bike', label: '何を（自転車名等）', type: 'text', placeholder: '例：TARMAC SL8' },
+      { key: 'work', label: '作業内容', type: 'text', placeholder: 'OH / 組立 / 調整など', wide: true },
+      { key: 'targetMin', label: '目標時間（分）', type: 'number', placeholder: '例：60' },
+      { key: 'actualMin', label: 'かかった時間（分）', type: 'number', placeholder: '例：55' }
+    ]
+  },
+  rows_order: {
+    addLabel: '＋ 発注を追加',
+    sumField: 'amount',
+    sumUnit: '円',
+    linkedAutoId: {
+      acc_order_content: 'acc_order_amount'
+    },
+    fields: [
+      { key: 'vendor', label: '発注先', type: 'text', placeholder: '例：シマノセールス / ミズタニ', wide: true },
+      { key: 'amount', label: '金額（円）', type: 'number', placeholder: '0' }
+    ]
+  }
+};
+
+const TARGET_FIELD_LABELS = {
+  time: '時間・日付',
+  staff: 'スタッフ',
   who: '誰に',
-  what: '何を / 内容',
+  what: '何を',
   why: 'なぜ',
-  how: 'どのように',
+  how: 'どうやって',
   amount: '金額(円)'
 };
 
+/* =========================================================
+ * アプリ状態
+ * ========================================================= */
 const state = {
-  user: null,
-  master: null,
-  activeTab: 'entry',
-  entry: {
-    mode: 'actual',
-    periodType: 'day',
-    periodKey: '',
-    draft: {},
-    todayPlans: [],
-    itemTargets: {},
-    openCats: {},
-    activeDays: {}
-  },
-  summary: {
-    periodType: 'day',
-    periodKey: '',
-    viewStore: '🟦フクイ'
-  },
-  compare: {
-    periodType: 'week',
-    periodKey: ''
-  },
-  yearly: {
-    year: new Date().getFullYear(),
-    viewStore: '🟦フクイ'
-  }
+  apiUrl: '',
+  passcode: '',
+  store: '',
+  staff: '',
+  config: null,
+  items: [],
+  targets: [],
+  activeTab: 'input',
+
+  // 実績入力状態
+  inputPeriod: 'day', // day | week | month
+  inputDate: '',
+  inputWeekKey: '',
+  inputMonth: '',
+  inputActuals: [],
+  inputTargets: [],
+
+  // 目標設定状態
+  targetPeriod: 'week', // week | month
+  targetWeekKey: '',
+  targetMonth: '',
+  targetSaved: [],
+
+  // 集計タブ状態
+  weekReportStore: '',
+  weekReportKey: '',
+  monthReportStore: '',
+  monthReportKey: '',
+  comparePeriod: 'week',
+  compareWeekKey: '',
+  compareMonthKey: '',
+  annualStore: 'ALL',
+  annualYear: ''
 };
 
-// ==============================================================================
-// 安全な localStorage アクセス（PCのプライバシー設定やローカル閲覧時の例外防止）
-// ==============================================================================
-function safeStorageGet(key) {
-  try {
-    return window.localStorage.getItem(key);
-  } catch (e) {
-    return null;
-  }
+/* =========================================================
+ * 日付・週計算ユーティリティ（金曜開始〜木曜終了）
+ * ========================================================= */
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function formatDateYMD(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
-function safeStorageSet(key, val) {
-  try {
-    window.localStorage.setItem(key, val);
-  } catch (e) {
-    // ストレージ不可環境でも動作継続
-  }
+function parseYMD(str) {
+  const [y, m, d] = String(str).split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
 }
 
-function getStoreSalesStaff(store) {
-  const map = (state.master && state.master.storeStaffMap) || FALLBACK_STORE_STAFF_MAP;
-  return map[store] || [];
+function addDays(ymd, delta) {
+  const d = parseYMD(ymd);
+  d.setDate(d.getDate() + delta);
+  return formatDateYMD(d);
 }
 
-// ==============================================================================
-// 日付・バルバ週（金曜始まり〜木曜終わり）・最終水曜判定
-// ==============================================================================
-function formatYmd(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+function addMonths(ym, delta) {
+  const [y, m] = String(ym).split('-').map(Number);
+  const d = new Date(y, (m || 1) - 1 + delta, 1);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
 }
 
-function parseYmd(ymd) {
-  const [y, m, d] = ymd.split('-').map(Number);
-  return new Date(y, m - 1, d);
+function getTodayYMD() {
+  return formatDateYMD(new Date());
 }
 
-function todayYmd() {
-  return formatYmd(new Date());
+function getWeekdayJP(ymd) {
+  const names = ['日', '月', '火', '水', '木', '金', '土'];
+  return names[parseYMD(ymd).getDay()];
 }
 
-function getBalbaWeekKey(ymd) {
-  const d = parseYmd(ymd);
-  const diff = (d.getDay() - 5 + 7) % 7;
+function getFridayWeekKey(ymd) {
+  const d = parseYMD(ymd);
+  const dow = d.getDay(); // 0:日..5:金,6:土
+  const diff = (dow - 5 + 7) % 7;
   d.setDate(d.getDate() - diff);
-  return formatYmd(d);
+  return formatDateYMD(d);
 }
 
-function getWeekDates(weekKey) {
-  const start = parseYmd(weekKey);
-  const arr = [];
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-    const dow = d.getDay();
-    arr.push({
-      ymd: formatYmd(d),
-      md: `${d.getMonth() + 1}/${d.getDate()}`,
-      dow,
-      dowLabel: DOW_JP[dow],
-      isHoliday: dow === 3 || dow === 4
-    });
-  }
-  return arr;
+function getWeekRangeLabel(weekKey) {
+  const end = addDays(weekKey, 6);
+  const s = weekKey.replace(/-/g, '/');
+  const e = end.slice(5).replace('-', '/');
+  return `${s}(金) 〜 ${e}(木)`;
 }
 
-function getDefaultTargetMonth() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth();
-  const lastDay = new Date(y, m + 1, 0);
-  const lastWed = new Date(lastDay);
-  while (lastWed.getDay() !== 3) {
-    lastWed.setDate(lastWed.getDate() - 1);
-  }
-  const todayMidnight = new Date(y, m, now.getDate());
-  if (todayMidnight >= lastWed) {
-    const next = new Date(y, m + 1, 1);
-    return { ym: `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`, autoNext: true };
-  }
-  return { ym: `${y}-${String(m + 1).padStart(2, '0')}`, autoNext: false };
+function getDayKind(ymd) {
+  const dow = parseYMD(ymd).getDay();
+  if (dow === 2 || dow === 3 || dow === 4) return 'weekday'; // 火水木
+  if (dow === 6 || dow === 0) return 'weekend'; // 土日
+  return 'other'; // 月金
 }
 
-function shiftPeriod(periodType, periodKey, delta) {
-  if (periodType === 'day') {
-    const d = parseYmd(periodKey);
-    d.setDate(d.getDate() + delta);
-    return formatYmd(d);
-  }
-  if (periodType === 'week') {
-    const d = parseYmd(periodKey);
-    d.setDate(d.getDate() + delta * 7);
-    return formatYmd(d);
-  }
-  const [y, m] = periodKey.split('-').map(Number);
-  const d = new Date(y, m - 1 + delta, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+function isClosedDay(ymd) {
+  const dow = parseYMD(ymd).getDay();
+  return dow === 3 || dow === 4; // 水木定休
 }
 
-function formatPeriodDisplay(periodType, periodKey) {
-  if (periodType === 'day') {
-    const d = parseYmd(periodKey);
-    const dow = DOW_JP[d.getDay()];
-    return {
-      main: `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 (${dow})`,
-      sub: (d.getDay() === 3 || d.getDay() === 4) ? '定休日（水・木）' : '営業日'
-    };
+function getLastWednesdayOfPrevMonth(ym) {
+  const [y, m] = String(ym).split('-').map(Number);
+  const lastDay = new Date(y, m - 1, 0); // 前月末
+  while (lastDay.getDay() !== 3) {
+    lastDay.setDate(lastDay.getDate() - 1);
   }
-  if (periodType === 'week') {
-    const wd = getWeekDates(periodKey);
-    return {
-      main: `${wd[0].md}(金) 〜 ${wd[6].md}(木)`,
-      sub: `${periodKey.slice(0, 4)}年 週サイクル（金曜始まり）`
-    };
-  }
-  const [y, m] = periodKey.split('-').map(Number);
-  return {
-    main: `${y}年${m}月`,
-    sub: '月次集計・目標'
-  };
+  return formatDateYMD(lastDay);
 }
 
-function formatNum(v, unit = '') {
-  if (v === null || v === undefined || v === '' || isNaN(v)) return '—';
-  const n = Number(v);
-  if (unit === '%') return `${Math.round(n * 10) / 10}%`;
-  return `${n.toLocaleString('ja-JP')}${unit}`;
+function fmtNum(val) {
+  if (val === '' || val === null || val === undefined || isNaN(Number(val))) return '0';
+  return Number(val).toLocaleString('ja-JP');
+}
+
+function fmtYen(val) {
+  return fmtNum(val) + '円';
+}
+
+function fmtMinutes(min) {
+  const n = Number(min) || 0;
+  if (n < 60) return `${n}分`;
+  const h = Math.floor(n / 60);
+  const m = n % 60;
+  return m ? `${n}分（${h}時間${m}分）` : `${n}分（${h}時間）`;
 }
 
 function escHtml(str) {
   return String(str === null || str === undefined ? '' : str)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-// ==============================================================================
-// UI ユーティリティ
-// ==============================================================================
-function showLoading(msg = '通信中...') {
+function parseJsonSafe(str, fallback) {
+  try {
+    return str ? JSON.parse(str) : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function sanitizeApiUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  // 誤って2回貼り付けられたURL（.../exechttps://.../exec）を自動修復
+  const match = trimmed.match(/https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec/);
+  if (match) return match[0];
+  return trimmed;
+}
+
+/* =========================================================
+ * UIヘルパー（ローディング・トースト・スタッフ一覧）
+ * ========================================================= */
+function showLoading(msg = '読み込み中...') {
   document.getElementById('loadingText').textContent = msg;
   document.getElementById('loadingOverlay').classList.remove('hidden');
 }
@@ -208,350 +275,445 @@ function hideLoading() {
 }
 
 let toastTimer = null;
-function showToast(msg, type = '') {
+function showToast(msg, type = 'ok') {
   const el = document.getElementById('toast');
   el.textContent = msg;
-  el.className = 'toast ' + type;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+  el.className = `toast ${type}`;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
 }
 
-// ==============================================================================
-// API 通信
-// ==============================================================================
-async function apiCall(payload) {
-  const rawUrl = (state.user && state.user.apiUrl) || DEFAULT_GAS_API_URL || safeStorageGet(STORAGE_URL_KEY) || '';
-  const url = String(rawUrl).trim().replace(/\/exec\/exec$/i, '/exec');
-  if (!url) throw new Error('GASのウェブアプリURLが設定されていません。');
+function getStoreStaffs(store) {
+  const map = (state.config && state.config.storeStaffMap) || DEFAULT_STORE_STAFF;
+  return map[store] || [];
+}
 
-  const body = JSON.stringify({
-    ...payload,
-    passcode: state.user ? state.user.passcode : payload.passcode
+function getAllStaffs() {
+  return (state.config && state.config.staffs && state.config.staffs.length)
+    ? state.config.staffs
+    : DEFAULT_ALL_STAFFS;
+}
+
+function getNarukatsuAreas(store) {
+  const map = (state.config && state.config.narukatsuAreaMap) || DEFAULT_NARUKATSU_AREAS;
+  return map[store] || [];
+}
+
+function buildStaffOptionsHtml(store, selectedVal = '', includeEmpty = true) {
+  const primary = getStoreStaffs(store);
+  const all = getAllStaffs();
+  const others = all.filter(s => !primary.includes(s));
+  let html = '';
+  if (includeEmpty) {
+    html += `<option value="">-- 選択 --</option>`;
+  }
+  if (primary.length) {
+    html += `<optgroup label="${escHtml(store)} 所属">`;
+    primary.forEach(s => {
+      html += `<option value="${escHtml(s)}"${s === selectedVal ? ' selected' : ''}>${escHtml(s)}</option>`;
+    });
+    html += `</optgroup>`;
+  }
+  if (others.length) {
+    html += `<optgroup label="その他スタッフ">`;
+    others.forEach(s => {
+      html += `<option value="${escHtml(s)}"${s === selectedVal ? ' selected' : ''}>${escHtml(s)}</option>`;
+    });
+    html += `</optgroup>`;
+  }
+  return html;
+}
+
+/* =========================================================
+ * GAS API 通信（text/plain POST でCORSプリフライト回避）
+ * ========================================================= */
+async function apiCall(action, body = {}) {
+  const url = sanitizeApiUrl(state.apiUrl || DEFAULT_GAS_API_URL);
+  if (!url) {
+    throw new Error('接続先GAS URLが設定されていません。ログイン画面の「接続先GAS URL設定」に入力するか、app.jsのDEFAULT_GAS_API_URLを設定してください。');
+  }
+  const payload = Object.assign({}, body, {
+    action,
+    passcode: state.passcode
   });
-
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body
+    redirect: 'follow',
+    body: JSON.stringify(payload)
   });
-  if (!res.ok) throw new Error(`通信エラー (${res.status})`);
+  if (!res.ok) {
+    throw new Error(`通信エラー (HTTP ${res.status})`);
+  }
   const json = await res.json();
-  if (!json.ok) throw new Error(json.error || 'サーバーエラーが発生しました');
-  return json.data;
+  if (!json || json.ok === false) {
+    throw new Error((json && json.error) || 'サーバー処理でエラーが発生しました。');
+  }
+  return json;
 }
 
-// ==============================================================================
-// ログイン画面
-// ==============================================================================
-let selectedLoginStore = '';
-let selectedLoginStaff = '';
-
-function initLoginUI() {
-  const storeGrid = document.getElementById('loginStoreGrid');
-  const staffGrid = document.getElementById('loginStaffGrid');
-
-  // HTMLにプリレンダリング済みだが、念のため空なら補完
-  if (!storeGrid.querySelector('.chip-btn')) {
-    storeGrid.innerHTML = FALLBACK_STORES.map(st =>
-      `<button type="button" class="chip-btn" data-store="${escHtml(st)}">${escHtml(st)}</button>`
-    ).join('');
-  }
-  if (!staffGrid.querySelector('.chip-btn')) {
-    staffGrid.innerHTML = FALLBACK_STAFF.map(sf =>
-      `<button type="button" class="chip-btn" data-staff="${escHtml(sf)}">${escHtml(sf)}</button>`
-    ).join('');
-  }
-
-  storeGrid.addEventListener('click', e => {
-    const btn = e.target.closest('.chip-btn');
-    if (!btn) return;
-    selectedLoginStore = btn.dataset.store;
-    storeGrid.querySelectorAll('.chip-btn').forEach(b => b.classList.toggle('selected', b === btn));
-  });
-
-  staffGrid.addEventListener('click', e => {
-    const btn = e.target.closest('.chip-btn');
-    if (!btn) return;
-    selectedLoginStaff = btn.dataset.staff;
-    staffGrid.querySelectorAll('.chip-btn').forEach(b => b.classList.toggle('selected', b === btn));
-  });
-
-  const savedAuth = loadSavedAuth();
-  const savedUrl = DEFAULT_GAS_API_URL || safeStorageGet(STORAGE_URL_KEY) || safeStorageGet('balba_kpi_gas_url_v1') || '';
-  document.getElementById('gasUrlInput').value = savedUrl;
-  if (!savedUrl) document.getElementById('apiSettingDetails').open = true;
-
-  if (savedAuth) {
-    selectedLoginStore = savedAuth.store || '';
-    selectedLoginStaff = savedAuth.staff || '';
-    document.getElementById('loginPasscode').value = savedAuth.passcode || '';
-    storeGrid.querySelectorAll('.chip-btn').forEach(b => b.classList.toggle('selected', b.dataset.store === selectedLoginStore));
-    staffGrid.querySelectorAll('.chip-btn').forEach(b => b.classList.toggle('selected', b.dataset.staff === selectedLoginStaff));
-  }
-
-  document.getElementById('loginBtn').addEventListener('click', handleLogin);
-  document.getElementById('loginPasscode').addEventListener('keydown', e => { if (e.key === 'Enter') handleLogin(); });
-}
-
-function loadSavedAuth() {
-  try {
-    const raw = safeStorageGet(STORAGE_AUTH_KEY) || safeStorageGet('balba_kpi_auth_v1');
-    return raw ? JSON.parse(raw) : null;
-  } catch (e) {
-    return null;
+/* =========================================================
+ * ログイン & 初期化
+ * ========================================================= */
+function populateLoginStaffs(store) {
+  const sel = document.getElementById('loginStaff');
+  const prev = sel.value;
+  sel.innerHTML = buildStaffOptionsHtml(store, prev, false);
+  const primary = getStoreStaffs(store);
+  if (primary.length && !primary.includes(prev)) {
+    sel.value = primary[0];
   }
 }
 
-async function handleLogin() {
-  const passcode = document.getElementById('loginPasscode').value.trim();
-  const apiUrl = (document.getElementById('gasUrlInput').value.trim() || DEFAULT_GAS_API_URL).trim().replace(/\/exec\/exec$/i, '/exec');
+function initDates() {
+  const today = getTodayYMD();
+  const weekKey = getFridayWeekKey(today);
+  const ym = today.slice(0, 7);
+  state.inputDate = today;
+  state.inputWeekKey = weekKey;
+  state.inputMonth = ym;
+  state.targetWeekKey = weekKey;
+  state.targetMonth = ym;
+  state.weekReportKey = weekKey;
+  state.monthReportKey = ym;
+  state.compareWeekKey = weekKey;
+  state.compareMonthKey = ym;
+  state.annualYear = String(new Date().getFullYear());
+}
 
-  if (!selectedLoginStore) return showToast('所属ストアを選択してください', 'error');
-  if (!selectedLoginStaff) return showToast('個人名を選択してください', 'error');
-  if (!passcode) return showToast('パスコードを入力してください', 'error');
-  if (!apiUrl) {
+function initLoginScreen() {
+  initDates();
+  const storeSel = document.getElementById('loginStore');
+  populateLoginStaffs(storeSel.value);
+  storeSel.addEventListener('change', () => populateLoginStaffs(storeSel.value));
+
+  const savedApi = sanitizeApiUrl(localStorage.getItem(STORAGE_KEYS.API_URL) || DEFAULT_GAS_API_URL);
+  const apiInput = document.getElementById('loginApiUrl');
+  apiInput.value = savedApi;
+  if (!savedApi) {
     document.getElementById('apiSettingDetails').open = true;
-    return showToast('初回設定からGAS URLを入力してください', 'error');
   }
 
-  state.user = { store: selectedLoginStore, staff: selectedLoginStaff, passcode, apiUrl };
-  showLoading('ログイン・マスタ読込中...');
-  try {
-    const data = await apiCall({ action: 'init' });
-    state.master = data;
-    safeStorageSet(STORAGE_AUTH_KEY, JSON.stringify(state.user));
-    safeStorageSet(STORAGE_URL_KEY, apiUrl);
-    enterApp();
-  } catch (err) {
-    state.user = null;
-    showToast(err.message, 'error');
-  } finally {
-    hideLoading();
+  document.getElementById('loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('loginError');
+    errBox.classList.add('hidden');
+
+    const store = document.getElementById('loginStore').value;
+    const staff = document.getElementById('loginStaff').value;
+    const passcode = document.getElementById('loginPasscode').value.trim();
+    const inputUrl = sanitizeApiUrl(document.getElementById('loginApiUrl').value || DEFAULT_GAS_API_URL);
+
+    if (!inputUrl) {
+      errBox.textContent = '接続先GAS URL（/exec）を入力してください。';
+      errBox.classList.remove('hidden');
+      document.getElementById('apiSettingDetails').open = true;
+      return;
+    }
+
+    state.apiUrl = inputUrl;
+    state.passcode = passcode;
+    state.store = store;
+    state.staff = staff;
+
+    showLoading('認証・マスタ読み込み中...');
+    try {
+      const res = await apiCall('bootstrap');
+      state.config = res.config;
+      state.items = (res.items || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+      state.targets = (res.targets || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+
+      localStorage.setItem(STORAGE_KEYS.API_URL, inputUrl);
+      sessionStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify({
+        apiUrl: inputUrl, passcode, store, staff
+      }));
+      enterApp();
+    } catch (err) {
+      errBox.textContent = err.message || 'ログインに失敗しました。';
+      errBox.classList.remove('hidden');
+    } finally {
+      hideLoading();
+    }
+  });
+
+  // セッション復元
+  const savedSession = parseJsonSafe(sessionStorage.getItem(STORAGE_KEYS.SESSION), null);
+  if (savedSession && savedSession.passcode && (savedSession.apiUrl || DEFAULT_GAS_API_URL)) {
+    state.apiUrl = sanitizeApiUrl(savedSession.apiUrl || DEFAULT_GAS_API_URL);
+    state.passcode = savedSession.passcode;
+    state.store = savedSession.store;
+    state.staff = savedSession.staff;
+    showLoading('セッション復元中...');
+    apiCall('bootstrap')
+      .then(res => {
+        state.config = res.config;
+        state.items = (res.items || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+        state.targets = (res.targets || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+        enterApp();
+      })
+      .catch(() => {
+        sessionStorage.removeItem(STORAGE_KEYS.SESSION);
+      })
+      .finally(hideLoading);
   }
 }
 
 function enterApp() {
-  document.getElementById('loginScreen').classList.add('hidden');
-  document.getElementById('appShell').classList.remove('hidden');
-  document.getElementById('headerStoreBadge').textContent = state.user.store;
-  document.getElementById('headerStaffName').textContent = state.user.staff;
+  document.getElementById('loginView').classList.add('hidden');
+  document.getElementById('appView').classList.remove('hidden');
 
-  const today = todayYmd();
-  state.entry.mode = 'actual';
-  state.entry.periodType = 'day';
-  state.entry.periodKey = today;
+  document.getElementById('headerStoreBadge').textContent = state.store;
+  document.getElementById('headerStaffName').textContent = state.staff;
 
-  const isNormalStore = state.master.summaryStores.includes(state.user.store);
-  state.summary.periodType = isNormalStore ? 'day' : 'week';
-  state.summary.periodKey = isNormalStore ? today : getBalbaWeekKey(today);
-  state.summary.viewStore = isNormalStore ? state.user.store : state.master.summaryStores[0];
+  const activeStores = (state.config.stores || []).filter(s => s !== '◼️本社');
+  const defaultReportStore = state.store === '◼️本社' ? (activeStores[0] || '🟦フクイ') : state.store;
+  state.weekReportStore = defaultReportStore;
+  state.monthReportStore = defaultReportStore;
 
-  state.compare.periodType = 'week';
-  state.compare.periodKey = getBalbaWeekKey(today);
+  populateReportStoreSelectors(activeStores, defaultReportStore);
+  populateAnnualSelectors(activeStores);
+  buildNavigation();
+  bindGlobalEvents();
 
-  state.yearly.year = new Date().getFullYear();
-  state.yearly.viewStore = state.master.compareStores.includes(state.user.store)
-    ? state.user.store : state.master.summaryStores[0];
-
-  if (state.user.store === '◼️本社') {
-    document.getElementById('hqNotice').classList.remove('hidden');
-    document.getElementById('entryContainer').classList.add('hidden');
-    switchTab('summary');
-  } else {
-    document.getElementById('hqNotice').classList.add('hidden');
-    document.getElementById('entryContainer').classList.remove('hidden');
-    switchTab('entry');
-  }
+  const initialTab = state.store === '◼️本社' ? 'week' : 'input';
+  switchTab(initialTab);
 }
 
-// ==============================================================================
-// タブ切り替え・イベント配線
-// ==============================================================================
-function bindAppEvents() {
-  document.getElementById('switchUserBtn').addEventListener('click', () => {
-    document.getElementById('appShell').classList.add('hidden');
-    document.getElementById('loginScreen').classList.remove('hidden');
+function populateReportStoreSelectors(activeStores, defaultStore) {
+  ['weekReportStore', 'monthReportStore'].forEach(id => {
+    const sel = document.getElementById(id);
+    sel.innerHTML = activeStores.map(s =>
+      `<option value="${escHtml(s)}"${s === defaultStore ? ' selected' : ''}>${escHtml(s)}</option>`
+    ).join('');
   });
-
-  document.getElementById('refreshBtn').addEventListener('click', () => loadActiveTabData());
-
-  document.querySelectorAll('.nav-tab').forEach(btn => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-  });
-
-  document.querySelectorAll('[data-entry-mode]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.entryMode;
-      state.entry.mode = mode;
-      document.querySelectorAll('[data-entry-mode]').forEach(b => b.classList.toggle('active', b === btn));
-      if (mode === 'actual') {
-        state.entry.periodType = 'day';
-        state.entry.periodKey = todayYmd();
-      } else {
-        state.entry.periodType = 'week';
-        state.entry.periodKey = getBalbaWeekKey(todayYmd());
-      }
-      renderEntrySubTabs();
-      loadEntryData();
-    });
-  });
-
-  document.getElementById('entryPrevBtn').addEventListener('click', () => {
-    state.entry.periodKey = shiftPeriod(state.entry.periodType, state.entry.periodKey, -1);
-    loadEntryData();
-  });
-  document.getElementById('entryNextBtn').addEventListener('click', () => {
-    state.entry.periodKey = shiftPeriod(state.entry.periodType, state.entry.periodKey, 1);
-    loadEntryData();
-  });
-  document.getElementById('saveEntryBtn').addEventListener('click', saveCurrentEntry);
-
-  document.querySelectorAll('[data-sum-period]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const p = btn.dataset.sumPeriod;
-      if (p === 'day' && !state.master.summaryStores.includes(state.user.store)) {
-        return showToast('日集計は所属ストア（フクイ・イシカワ・タカオカ）本人のみ閲覧できます', 'error');
-      }
-      state.summary.periodType = p;
-      const today = todayYmd();
-      if (p === 'day') {
-        state.summary.periodKey = today;
-        state.summary.viewStore = state.user.store;
-      } else if (p === 'week') {
-        state.summary.periodKey = getBalbaWeekKey(today);
-      } else {
-        state.summary.periodKey = today.slice(0, 7);
-      }
-      loadSummaryData();
-    });
-  });
-  document.getElementById('sumPrevBtn').addEventListener('click', () => {
-    state.summary.periodKey = shiftPeriod(state.summary.periodType, state.summary.periodKey, -1);
-    loadSummaryData();
-  });
-  document.getElementById('sumNextBtn').addEventListener('click', () => {
-    state.summary.periodKey = shiftPeriod(state.summary.periodType, state.summary.periodKey, 1);
-    loadSummaryData();
-  });
-
-  document.querySelectorAll('[data-cmp-period]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.compare.periodType = btn.dataset.cmpPeriod;
-      const today = todayYmd();
-      state.compare.periodKey = state.compare.periodType === 'week' ? getBalbaWeekKey(today) : today.slice(0, 7);
-      loadCompareData();
-    });
-  });
-  document.getElementById('cmpPrevBtn').addEventListener('click', () => {
-    state.compare.periodKey = shiftPeriod(state.compare.periodType, state.compare.periodKey, -1);
-    loadCompareData();
-  });
-  document.getElementById('cmpNextBtn').addEventListener('click', () => {
-    state.compare.periodKey = shiftPeriod(state.compare.periodType, state.compare.periodKey, 1);
-    loadCompareData();
-  });
-
-  document.getElementById('yearPrevBtn').addEventListener('click', () => { state.yearly.year--; loadYearlyData(); });
-  document.getElementById('yearNextBtn').addEventListener('click', () => { state.yearly.year++; loadYearlyData(); });
 }
 
-function switchTab(tabName) {
-  state.activeTab = tabName;
-  document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
-  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabName));
-  loadActiveTabData();
-}
+function populateAnnualSelectors(activeStores) {
+  const stSel = document.getElementById('annualStore');
+  stSel.innerHTML = `<option value="ALL">全ストア合計</option>` +
+    activeStores.map(s => `<option value="${escHtml(s)}">${escHtml(s)}</option>`).join('');
+  stSel.value = state.store === '◼️本社' ? 'ALL' : state.store;
+  state.annualStore = stSel.value;
 
-function loadActiveTabData() {
-  if (state.activeTab === 'entry') {
-    if (state.user.store === '◼️本社') return;
-    renderEntrySubTabs();
-    loadEntryData();
-  } else if (state.activeTab === 'summary') {
-    loadSummaryData();
-  } else if (state.activeTab === 'compare') {
-    loadCompareData();
-  } else if (state.activeTab === 'yearly') {
-    loadYearlyData();
-  }
-}
-
-// ==============================================================================
-// タブ1：記入（実績 & 目標）
-// ==============================================================================
-function renderEntrySubTabs() {
-  const wrap = document.getElementById('entryPeriodTabs');
-  const mode = state.entry.mode;
-  const tabs = mode === 'actual'
-    ? [{ k: 'day', l: '日' }, { k: 'week', l: '週' }, { k: 'month', l: '月' }]
-    : [{ k: 'week', l: '週目標（金曜記入）' }, { k: 'month', l: '月目標（最終水曜）' }];
-
-  wrap.innerHTML = tabs.map(t =>
-    `<button type="button" class="seg-btn ${state.entry.periodType === t.k ? 'active' : ''}" data-ep="${t.k}">${t.l}</button>`
+  const curY = new Date().getFullYear();
+  const ySel = document.getElementById('annualYear');
+  const years = [curY - 1, curY, curY + 1];
+  ySel.innerHTML = years.map(y =>
+    `<option value="${y}"${String(y) === state.annualYear ? ' selected' : ''}>${y}年</option>`
   ).join('');
+}
 
-  wrap.querySelectorAll('.seg-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const p = btn.dataset.ep;
-      state.entry.periodType = p;
-      const today = todayYmd();
-      if (p === 'day') state.entry.periodKey = today;
-      else if (p === 'week') state.entry.periodKey = getBalbaWeekKey(today);
-      else if (mode === 'target') {
-        const dm = getDefaultTargetMonth();
-        state.entry.periodKey = dm.ym;
-      } else {
-        state.entry.periodKey = today.slice(0, 7);
-      }
-      renderEntrySubTabs();
-      loadEntryData();
+function buildNavigation() {
+  const isHQ = state.store === '◼️本社';
+  const tabs = [];
+  if (!isHQ) {
+    tabs.push({ id: 'input', label: '実績入力', shortLabel: '入力' });
+    tabs.push({ id: 'target', label: '目標設定', shortLabel: '目標' });
+  }
+  tabs.push({ id: 'week', label: '週次集計', shortLabel: '週次' });
+  tabs.push({ id: 'month', label: '月次集計', shortLabel: '月次' });
+  tabs.push({ id: 'compare', label: 'ストア比較', shortLabel: '比較' });
+  tabs.push({ id: 'annual', label: '年間レビュー', shortLabel: '年間' });
+
+  const desk = document.getElementById('desktopNav');
+  const bot = document.getElementById('bottomNav');
+
+  desk.innerHTML = tabs.map(t => `<button type="button" data-tab="${t.id}">${t.label}</button>`).join('');
+  // 下部ナビに絵文字は一切使わない
+  bot.innerHTML = tabs.map(t => `<button type="button" data-tab="${t.id}">${t.shortLabel}</button>`).join('');
+
+  [desk, bot].forEach(nav => {
+    nav.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
   });
 }
 
-async function loadEntryData() {
-  const { mode, periodType, periodKey } = state.entry;
-  const disp = formatPeriodDisplay(periodType, periodKey);
-  document.getElementById('entryPeriodLabel').textContent = disp.main;
-  document.getElementById('entryPeriodSub').textContent = disp.sub;
+let globalEventsBound = false;
+function bindGlobalEvents() {
+  if (globalEventsBound) return;
+  globalEventsBound = true;
 
-  const hintEl = document.getElementById('entryAutoHint');
-  if (mode === 'target' && periodType === 'month') {
-    const dm = getDefaultTargetMonth();
-    if (dm.autoNext && dm.ym === periodKey) {
-      hintEl.textContent = '前月の最終水曜以降のため、翌月目標を自動で選択しています。';
-      hintEl.classList.remove('hidden');
-    } else {
-      hintEl.classList.add('hidden');
-    }
-  } else if (state.user.store === '🟪ウェブ') {
-    hintEl.textContent = '🟪ウェブは「売上」のみ入力・集計対象です。';
-    hintEl.classList.remove('hidden');
+  document.getElementById('btnLogout').addEventListener('click', () => {
+    sessionStorage.removeItem(STORAGE_KEYS.SESSION);
+    location.reload();
+  });
+
+  // 実績入力: 日/週/月切替
+  document.getElementById('inputPeriodTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-period]');
+    if (!btn) return;
+    state.inputPeriod = btn.dataset.period;
+    document.querySelectorAll('#inputPeriodTabs .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+    loadInputTab();
+  });
+
+  document.getElementById('btnSaveActuals').addEventListener('click', handleSaveActuals);
+
+  // 目標設定: 週/月切替
+  document.getElementById('targetPeriodTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-period]');
+    if (!btn) return;
+    state.targetPeriod = btn.dataset.period;
+    document.querySelectorAll('#targetPeriodTabs .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+    loadTargetTab();
+  });
+
+  document.getElementById('btnSaveTargets').addEventListener('click', handleSaveTargets);
+
+  // 週次・月次ストア切替
+  document.getElementById('weekReportStore').addEventListener('change', (e) => {
+    state.weekReportStore = e.target.value;
+    loadWeekReportTab();
+  });
+  document.getElementById('monthReportStore').addEventListener('change', (e) => {
+    state.monthReportStore = e.target.value;
+    loadMonthReportTab();
+  });
+
+  // ストア比較: 週/月切替
+  document.getElementById('comparePeriodTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-period]');
+    if (!btn) return;
+    state.comparePeriod = btn.dataset.period;
+    document.querySelectorAll('#comparePeriodTabs .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+    loadCompareTab();
+  });
+
+  // 年間レビュー
+  document.getElementById('annualStore').addEventListener('change', (e) => {
+    state.annualStore = e.target.value;
+    loadAnnualTab();
+  });
+  document.getElementById('annualYear').addEventListener('change', (e) => {
+    state.annualYear = e.target.value;
+    loadAnnualTab();
+  });
+}
+
+function switchTab(tabId) {
+  state.activeTab = tabId;
+  document.querySelectorAll('.tab-panel').forEach(sec => {
+    sec.classList.toggle('hidden', sec.id !== `tab-${tabId}`);
+  });
+  document.querySelectorAll('#desktopNav button, #bottomNav button').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tab === tabId);
+  });
+
+  if (tabId === 'input') loadInputTab();
+  if (tabId === 'target') loadTargetTab();
+  if (tabId === 'week') loadWeekReportTab();
+  if (tabId === 'month') loadMonthReportTab();
+  if (tabId === 'compare') loadCompareTab();
+  if (tabId === 'annual') loadAnnualTab();
+}
+
+/* =========================================================
+ * 日付コントロール共通生成
+ * ========================================================= */
+function renderDateControls(containerId, mode, currentVal, onChange) {
+  const el = document.getElementById(containerId);
+  if (mode === 'day') {
+    el.innerHTML = `
+      <button type="button" class="btn btn-secondary btn-sm" data-step="-1">前日</button>
+      <input type="date" value="${escHtml(currentVal)}" />
+      <button type="button" class="btn btn-secondary btn-sm" data-step="1">翌日</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-today="1">今日</button>
+    `;
+    el.querySelector('input').addEventListener('change', e => { if (e.target.value) onChange(e.target.value); });
+    el.querySelectorAll('button[data-step]').forEach(b =>
+      b.addEventListener('click', () => onChange(addDays(currentVal, Number(b.dataset.step))))
+    );
+    el.querySelector('button[data-today]').addEventListener('click', () => onChange(getTodayYMD()));
+  } else if (mode === 'week') {
+    el.innerHTML = `
+      <button type="button" class="btn btn-secondary btn-sm" data-step="-7">前週</button>
+      <input type="date" value="${escHtml(currentVal)}" title="日付を選ぶとその週（金〜木）に移動" />
+      <button type="button" class="btn btn-secondary btn-sm" data-step="7">翌週</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-today="1">今週</button>
+    `;
+    el.querySelector('input').addEventListener('change', e => {
+      if (e.target.value) onChange(getFridayWeekKey(e.target.value));
+    });
+    el.querySelectorAll('button[data-step]').forEach(b =>
+      b.addEventListener('click', () => onChange(addDays(currentVal, Number(b.dataset.step))))
+    );
+    el.querySelector('button[data-today]').addEventListener('click', () => onChange(getFridayWeekKey(getTodayYMD())));
   } else {
-    hintEl.classList.add('hidden');
+    el.innerHTML = `
+      <button type="button" class="btn btn-secondary btn-sm" data-step="-1">前月</button>
+      <input type="month" value="${escHtml(currentVal)}" />
+      <button type="button" class="btn btn-secondary btn-sm" data-step="1">翌月</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-today="1">今月</button>
+    `;
+    el.querySelector('input').addEventListener('change', e => { if (e.target.value) onChange(e.target.value); });
+    el.querySelectorAll('button[data-step]').forEach(b =>
+      b.addEventListener('click', () => onChange(addMonths(currentVal, Number(b.dataset.step))))
+    );
+    el.querySelector('button[data-today]').addEventListener('click', () => onChange(getTodayYMD().slice(0, 7)));
+  }
+}
+
+/* =========================================================
+ * タブ1：実績入力（目標を実績項目の上に配置＋新10仕様完全対応）
+ * ========================================================= */
+async function loadInputTab() {
+  const mode = state.inputPeriod;
+  const metaBar = document.getElementById('inputMetaBar');
+
+  if (mode === 'day') {
+    state.inputWeekKey = getFridayWeekKey(state.inputDate);
+    state.inputMonth = state.inputDate.slice(0, 7);
+    renderDateControls('inputDateControls', 'day', state.inputDate, (val) => {
+      state.inputDate = val;
+      loadInputTab();
+    });
+    const dow = getWeekdayJP(state.inputDate);
+    const closed = isClosedDay(state.inputDate);
+    const dayKind = getDayKind(state.inputDate);
+    const naruBadge = dayKind === 'weekday'
+      ? '<span class="badge badge-teal">成る活：平日(火水木)</span>'
+      : (dayKind === 'weekend' ? '<span class="badge badge-teal">成る活：土日</span>' : '');
+    metaBar.innerHTML = `
+      <span>対象日：<strong>${escHtml(state.inputDate)}（${dow}）</strong></span>
+      <span>所属週：${escHtml(getWeekRangeLabel(state.inputWeekKey))}</span>
+      ${closed ? '<span class="badge badge-warn">水・木 定休日</span>' : ''}
+      ${naruBadge}
+    `;
+  } else if (mode === 'week') {
+    state.inputMonth = state.inputWeekKey.slice(0, 7);
+    renderDateControls('inputDateControls', 'week', state.inputWeekKey, (val) => {
+      state.inputWeekKey = val;
+      loadInputTab();
+    });
+    metaBar.innerHTML = `
+      <span>対象週：<strong>${escHtml(getWeekRangeLabel(state.inputWeekKey))}</strong></span>
+      <span>※週次でまとめて記入する項目を表示しています</span>
+    `;
+  } else {
+    renderDateControls('inputDateControls', 'month', state.inputMonth, (val) => {
+      state.inputMonth = val;
+      loadInputTab();
+    });
+    metaBar.innerHTML = `
+      <span>対象月：<strong>${escHtml(state.inputMonth)}</strong></span>
+      <span>※月次でまとめて記入する項目を表示しています</span>
+    `;
   }
 
-  showLoading('記入データを読み込み中...');
+  showLoading('実績・目標データを読み込み中...');
   try {
-    const data = await apiCall({
-      action: 'getEntryData',
-      mode, periodType, periodKey,
-      store: state.user.store,
-      staff: state.user.staff
+    const res = await apiCall('getDayData', {
+      store: state.store,
+      period_type: mode,
+      target_date: state.inputDate,
+      week_key: state.inputWeekKey,
+      year_month: state.inputMonth
     });
-    state.entry.draft = {};
-    state.entry.todayPlans = data.todayPlans || [];
-    state.entry.itemTargets = data.itemTargets || {};
-
-    if (mode === 'actual') {
-      initActualDraft(data.values || {});
-      renderTodayPlans();
-      renderActualForm();
-    } else {
-      document.getElementById('todayPlansBox').classList.add('hidden');
-      initTargetDraft(data.values || {});
-      renderTargetForm();
-    }
+    state.inputActuals = res.actuals || [];
+    state.inputTargets = res.targets || [];
+    renderInputForm();
+    document.getElementById('inputSaveStatus').textContent = '読み込み完了';
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -559,1235 +721,1699 @@ async function loadEntryData() {
   }
 }
 
-function renderTodayPlans() {
-  const box = document.getElementById('todayPlansBox');
-  const plans = state.entry.todayPlans || [];
-  if (state.entry.periodType !== 'day' || plans.length === 0) {
-    box.classList.add('hidden');
-    return;
-  }
-  box.classList.remove('hidden');
-  box.innerHTML = `
-    <details>
-      <summary>本日の週目標・実施予定まとめ（${plans.length}件）</summary>
-      ${plans.map(p => {
-        const e = p.entry || {};
-        const parts = [e.time, e.staff, e.who ? `対象:${e.who}` : '', e.what, e.why ? `理由:${e.why}` : '', e.how, e.amount ? `¥${Number(e.amount).toLocaleString()}` : ''].filter(Boolean);
-        return `<div class="plan-item-row"><strong>[${escHtml(p.category)} / ${escHtml(p.item_name)}]</strong> ${escHtml(parts.join(' / '))}</div>`;
-      }).join('')}
-    </details>
-  `;
+function getVisibleItemsForInput() {
+  const isWeb = state.store === '🟪ウェブ';
+  const mode = state.inputPeriod;
+  return state.items.filter(it => {
+    if (isWeb && !it.web_target) return false;
+    if (it.input_type === 'auto_sum') return false; // 自動合計項目は明細欄内で自動表示・自動保存
+    if (mode === 'day') return !!it.in_day;
+    if (mode === 'week') return !!it.in_week;
+    if (mode === 'month') return !!it.in_month;
+    return false;
+  });
 }
 
-// ==============================================================================
-// 各項目上部に「週目標・月目標」を表示するフォーマッター
-// ==============================================================================
-function renderItemTargetsBoxHtml(m) {
-  const tBucket = state.entry.itemTargets && state.entry.itemTargets[m.item_id];
-  if (!tBucket) return '';
+function findActual(itemId, staff = '') {
+  return state.inputActuals.find(r => r.item_id === itemId && String(r.staff || '') === String(staff || '')) || null;
+}
 
-  const showWeek = (state.entry.periodType === 'day' || state.entry.periodType === 'week');
-  const weekList = showWeek ? (tBucket.week || []) : [];
-  const monthList = tBucket.month || [];
+function buildTargetAboveHtml(category) {
+  const catTargets = state.targets.filter(t => t.category === category && (state.store !== '🟪ウェブ' || t.web_target));
+  if (!catTargets.length) return '';
 
-  const rowsHtml = [];
-  weekList.forEach(t => {
-    const body = formatTargetReferenceBody(t, 'week');
-    if (body) {
-      rowsHtml.push(`
-        <div class="target-ref-row">
-          <span class="target-pill week">週目標</span>
-          <div class="target-ref-body">${body}</div>
-        </div>
+  const lines = [];
+  catTargets.forEach(tDef => {
+    // 週目標・月目標のうち設定されているものを優先表示
+    const wRecs = state.inputTargets.filter(r => r.target_id === tDef.target_id && r.period_type === 'week');
+    const mRecs = state.inputTargets.filter(r => r.target_id === tDef.target_id && r.period_type === 'month');
+    const recList = wRecs.length ? wRecs : mRecs;
+    const pLabel = wRecs.length ? '週目標' : (mRecs.length ? '月目標' : '');
+    if (!recList.length) return;
+
+    const storeRec = recList.find(r => !r.staff) || recList[0];
+    const detail = parseJsonSafe(storeRec.detail_json, null);
+
+    if (tDef.ui_type === 'staff_number') {
+      const staffChips = recList.filter(r => r.staff).map(r => `${r.staff}: ${fmtNum(r.total_number)}${tDef.unit}`);
+      const totalStr = storeRec.total_number !== '' ? `${fmtNum(storeRec.total_number)}${tDef.unit}` : '未設定';
+      lines.push(`
+        <div><strong>[${pLabel}] ${escHtml(tDef.item_name)}</strong>：ストア合計 <strong>${totalStr}</strong></div>
+        ${staffChips.length ? `<div class="target-chip-row">${staffChips.map(c => `<span class="target-chip">${escHtml(c)}</span>`).join('')}</div>` : ''}
       `);
+    } else if (tDef.ui_type === 'narukatsu_area_target' && detail && detail.areas) {
+      const areaChips = Object.keys(detail.areas).map(a => {
+        const obj = detail.areas[a] || {};
+        return `${a}(平:${obj.weekday || 0}/土日:${obj.weekend || 0})`;
+      });
+      lines.push(`
+        <div><strong>[${pLabel}] 成る活目標</strong>：平日合計 <strong>${fmtNum(storeRec.total_number)}人</strong> ／ 土日合計 <strong>${fmtNum(storeRec.total_number_2)}人</strong></div>
+        <div class="target-chip-row">${areaChips.map(c => `<span class="target-chip">${escHtml(c)}</span>`).join('')}</div>
+      `);
+    } else if (tDef.ui_type === 'item_dual_metric_list') {
+      lines.push(`<div><strong>[${pLabel}] ${escHtml(tDef.item_name)}</strong>：${fmtNum(storeRec.total_number)}点 ／ ${fmtYen(storeRec.total_number_2)}</div>`);
+    } else if (storeRec.total_number !== '' && storeRec.total_number !== null) {
+      lines.push(`<div><strong>[${pLabel}] ${escHtml(tDef.item_name)}</strong>：${fmtNum(storeRec.total_number)}${escHtml(tDef.unit || '')}</div>`);
+    } else if (detail && Array.isArray(detail) && detail.length) {
+      lines.push(`<div><strong>[${pLabel}] ${escHtml(tDef.item_name)}</strong>：予定 ${detail.length}件</div>`);
+    } else if (storeRec.memo) {
+      lines.push(`<div><strong>[${pLabel}] ${escHtml(tDef.item_name)}</strong>：${escHtml(storeRec.memo)}</div>`);
     }
   });
-  monthList.forEach(t => {
-    const body = formatTargetReferenceBody(t, 'month');
-    if (body) {
-      rowsHtml.push(`
-        <div class="target-ref-row">
-          <span class="target-pill month">月目標</span>
-          <div class="target-ref-body">${body}</div>
-        </div>
-      `);
-    }
-  });
 
-  if (rowsHtml.length === 0) return '';
-  return `<div class="field-target-box">${rowsHtml.join('')}</div>`;
-}
-
-function formatPlanEntryLine(e) {
-  if (!e) return '';
-  return [
-    e.time,
-    e.staff,
-    e.who ? `${e.who}` : '',
-    e.what,
-    e.why ? `(${e.why})` : '',
-    e.how,
-    (e.amount !== undefined && e.amount !== '') ? `¥${Number(e.amount).toLocaleString()}` : ''
-  ].filter(Boolean).join(' / ');
-}
-
-function formatTargetReferenceBody(t, pType) {
-  const ui = t.ui_type;
-  const det = t.detail;
-
-  // 1. 売上（ストア＋スタッフ別）
-  if (ui === 'sales_store_staff') {
-    const storeVal = (det && det.store !== undefined && det.store !== '') ? det.store : t.total_number;
-    const staffObj = (det && det.staff) || {};
-    const storeMembers = getStoreSalesStaff(state.user.store);
-    const staffKeys = [...storeMembers, ...Object.keys(staffObj).filter(k => !storeMembers.includes(k))];
-    const staffParts = staffKeys
-      .filter(k => staffObj[k] !== '' && staffObj[k] !== undefined && staffObj[k] !== null)
-      .map(k => `${escHtml(k)}: ${formatNum(staffObj[k], '円')}`);
-    if ((storeVal === '' || storeVal === null || storeVal === undefined) && staffParts.length === 0) return '';
+  if (!lines.length) {
     return `
-      <div><strong>ストア売上: ${formatNum(storeVal, '円')}</strong></div>
-      ${staffParts.length ? `<div class="target-ref-sub">${staffParts.join(' ／ ')}</div>` : ''}
-    `;
-  }
-
-  // 2. 単一数値・パーセント
-  if (ui === 'simple_number' || ui === 'simple_percent') {
-    if (t.total_number === '' || t.total_number === null || t.total_number === undefined) return '';
-    return `<strong>${formatNum(t.total_number, t.unit)}</strong>`;
-  }
-
-  // 3. 単一テキスト
-  if (ui === 'simple_text') {
-    if (!t.memo || !t.memo.trim()) return '';
-    return `<div>${escHtml(t.memo).replace(/\n/g, '<br>')}</div>`;
-  }
-
-  // 4. 成る活（平日・土日目標）
-  if (ui === 'narukatsu_target') {
-    if (!det || (det.weekday === '' && det.weekend === '')) return '';
-    return `<strong>平日平均: ${det.weekday !== '' ? escHtml(det.weekday) + '人' : '—'} ／ 土日平均: ${det.weekend !== '' ? escHtml(det.weekend) + '人' : '—'}</strong>`;
-  }
-
-  // 5. 男女顧客種別12区分 / 顧客種別6区分
-  if (ui === 'split_12' || ui === 'split_6') {
-    if (!det) return '';
-    const unit = ui === 'split_12' ? '人' : '円';
-    const entries = Object.entries(det).filter(([, v]) => v !== '' && v !== null && Number(v) !== 0);
-    if (entries.length === 0 && (t.total_number === '' || t.total_number === null)) return '';
-    let head = `<strong>合計: ${formatNum(t.total_number, unit)}</strong>`;
-    if (ui === 'split_12') {
-      const segs = state.master.genderSegments;
-      const mSum = segs.slice(0, 6).reduce((a, k) => a + (Number(det[k]) || 0), 0);
-      const fSum = segs.slice(6, 12).reduce((a, k) => a + (Number(det[k]) || 0), 0);
-      head += ` <span class="target-ref-sub">（男性 ${mSum.toLocaleString()}人 ／ 女性 ${fSum.toLocaleString()}人）</span>`;
-    }
-    const detailList = entries.map(([k, v]) => `${escHtml(k)}: ${formatNum(v, unit)}`).join('、');
-    return `<div>${head}</div>${detailList ? `<details class="target-ref-details"><summary>区分別内訳を見る</summary><div class="target-ref-sub">${detailList}</div></details>` : ''}`;
-  }
-
-  // 6. 単一数値リスト（行コールイベント別）
-  if (ui === 'item_metric_list') {
-    const rows = (det && det.rows) || [];
-    if (rows.length === 0) return '';
-    const listHtml = rows.map(r => `・${escHtml(r.name || '未記入')}: ${formatNum(r.val, t.unit)}`).join('<br>');
-    return `<div><strong>合計: ${formatNum(t.total_number, t.unit)}</strong></div><div class="target-ref-sub">${listHtml}</div>`;
-  }
-
-  // 7. 2項目リスト（モノレコメンド・販売企画・販売イベント）
-  if (ui === 'item_dual_metric_list') {
-    const rows = (det && det.rows) || [];
-    if (rows.length === 0) return '';
-    const mainVal = t.isSecondLink
-      ? `合計金額: ${formatNum(t.total_number_2, '円')}`
-      : `合計点数: ${formatNum(t.total_number, '点')}`;
-    const listHtml = rows.map(r => {
-      const valStr = t.isSecondLink ? formatNum(r.val2, '円') : `${formatNum(r.val1, '点')} / ${formatNum(r.val2, '円')}`;
-      return `・${escHtml(r.name || '未記入')}: ${valStr}`;
-    }).join('<br>');
-    return `<div><strong>${mainVal}</strong></div><div class="target-ref-sub">${listHtml}</div>`;
-  }
-
-  // 8. 納車納品
-  if (ui === 'delivery_amount') {
-    const rows = (det && det.rows) || [];
-    if (rows.length === 0) return '';
-    const listHtml = rows.map(r => `・${escHtml(r.who || '未記入')} / ${escHtml(r.what || '')} (${formatNum(r.amount, '円')})`).join('<br>');
-    return `<div><strong>累計納品金額: ${formatNum(t.total_number, '円')}</strong></div><div class="target-ref-sub">${listHtml}</div>`;
-  }
-
-  // 9. 日別予定・個別モノレコ・個別コトレコ
-  if (ui === 'daily_schedule' || ui === 'customer_amount' || ui === 'customer_plan') {
-    const hasAmt = (ui === 'customer_amount');
-    // 週目標（日別構造）
-    if (pType === 'week' && det && det.days) {
-      const todayKey = state.entry.periodType === 'day' ? state.entry.periodKey : '';
-      const todayList = todayKey ? (det.days[todayKey] || []) : [];
-      const allDays = Object.keys(det.days).sort().filter(k => (det.days[k] || []).length > 0);
-      if (allDays.length === 0) return '';
-
-      let html = hasAmt ? `<div><strong>週累計目標: ${formatNum(t.total_number, '円')}</strong></div>` : '';
-      if (todayList.length > 0) {
-        html += `<div class="target-ref-today">本日の予定: ${todayList.map(e => escHtml(formatPlanEntryLine(e))).join('<br>')}</div>`;
-      }
-      const allLines = allDays.map(ymd => {
-        const md = ymd.slice(5).replace('-', '/');
-        const itemsTxt = det.days[ymd].map(e => escHtml(formatPlanEntryLine(e))).join(' ／ ');
-        return `・${md}: ${itemsTxt}`;
-      }).join('<br>');
-
-      if (state.entry.periodType === 'day') {
-        html += `<details class="target-ref-details"><summary>今週の全予定を見る（${allDays.length}日分）</summary><div class="target-ref-sub">${allLines}</div></details>`;
-      } else {
-        html += `<div class="target-ref-sub">${allLines}</div>`;
-      }
-      return html;
-    }
-
-    // 月目標（一覧構造）
-    if (det && Array.isArray(det.rows) && det.rows.length > 0) {
-      const header = hasAmt ? `<div><strong>月累計目標: ${formatNum(t.total_number, '円')}</strong></div>` : '';
-      const lines = det.rows.map(r => `・${escHtml(formatPlanEntryLine(r))}`).join('<br>');
-      if (det.rows.length <= 3) {
-        return `${header}<div class="target-ref-sub">${lines}</div>`;
-      }
-      return `${header}<details class="target-ref-details"><summary>対象リストを見る（${det.rows.length}件）</summary><div class="target-ref-sub">${lines}</div></details>`;
-    }
-  }
-
-  return '';
-}
-
-// ==============================================================================
-// 売上（ストア＋所属スタッフ別）共通ウィジェット
-// ==============================================================================
-function renderSalesStoreStaffHtml(fieldKey, salesObj, storeName) {
-  const members = getStoreSalesStaff(storeName);
-  const storeVal = (salesObj && salesObj.store !== undefined && salesObj.store !== null) ? salesObj.store : '';
-  const staffMap = (salesObj && salesObj.staff) || {};
-
-  if (members.length === 0) {
-    // 🟪ウェブ等：ストア売上のみ
-    return `
-      <div class="num-input-wrap">
-        <input type="number" inputmode="numeric" class="input-field sales-store-input" data-id="${fieldKey}" value="${escHtml(storeVal)}" placeholder="売上を入力" />
-        <span class="unit-label">円</span>
+      <div class="target-above-box">
+        <div class="target-above-title">今期目標（${escHtml(category)}）</div>
+        <div class="target-above-body"><span style="color:var(--text-light);">未設定（「目標設定」タブから登録するとここに表示されます）</span></div>
       </div>
     `;
   }
 
-  const staffSum = members.reduce((acc, s) => acc + (Number(staffMap[s]) || 0), 0);
   return `
-    <div class="sales-group-box">
-      <div class="sales-store-row">
-        <label class="sales-sub-label">ストア売上（${escHtml(storeName)} 全体）</label>
-        <div class="num-input-wrap">
-          <input type="number" inputmode="numeric" class="input-field sales-store-input" data-id="${fieldKey}" value="${escHtml(storeVal)}" placeholder="ストア全体の売上" />
-          <span class="unit-label">円</span>
-        </div>
-      </div>
-      <label class="sales-sub-label">スタッフ別売上（個別記入）</label>
-      <div class="sales-staff-grid">
-        ${members.map(s => `
-          <div class="sales-staff-cell">
-            <label>${escHtml(s)}</label>
-            <input type="number" inputmode="numeric" class="input-field sales-staff-input" data-id="${fieldKey}" data-staff="${escHtml(s)}" value="${escHtml(staffMap[s] ?? '')}" placeholder="0" />
-          </div>
-        `).join('')}
-      </div>
-      <div class="sales-ref-bar" id="salesref-${fieldKey}">
-        <span>スタッフ売上合計（参考）</span>
-        <span>${staffSum.toLocaleString('ja-JP')}円</span>
-      </div>
+    <div class="target-above-box">
+      <div class="target-above-title">今期目標（${escHtml(category)}）</div>
+      <div class="target-above-body">${lines.join('')}</div>
     </div>
   `;
 }
 
-function updateSalesRefBar(fieldKey, staffMap, storeName) {
-  const bar = document.getElementById('salesref-' + fieldKey);
-  if (!bar) return;
-  const members = getStoreSalesStaff(storeName);
-  const staffSum = members.reduce((acc, s) => acc + (Number(staffMap[s]) || 0), 0);
-  bar.innerHTML = `<span>スタッフ売上合計（参考）</span><span>${staffSum.toLocaleString('ja-JP')}円</span>`;
-}
-
-// ==============================================================================
-// 実績ドラフト初期化＆フォーム描画
-// ==============================================================================
-function getVisibleActualItems() {
-  const { periodType } = state.entry;
-  const isWeb = state.user.store === '🟪ウェブ';
-  return state.master.actualMaster.filter(m => {
-    if (isWeb && !m.web_target) return false;
-    if (periodType === 'day') return m.in_day;
-    if (periodType === 'week') return m.in_week;
-    return m.in_month;
-  });
-}
-
-function initActualDraft(values) {
-  getVisibleActualItems().forEach(m => {
-    const v = values[m.item_id] || { num_value: '', detail_value: '' };
-    if (m.item_id === 'sales_total') {
-      let storeVal = v.num_value === '' ? '' : v.num_value;
-      let staffObj = {};
-      if (v.detail_value) {
-        try {
-          const parsed = JSON.parse(v.detail_value);
-          if (parsed && typeof parsed === 'object') {
-            if (parsed.store !== undefined) storeVal = parsed.store;
-            if (parsed.staff && typeof parsed.staff === 'object') staffObj = parsed.staff;
-          }
-        } catch (e) {}
-      }
-      state.entry.draft[m.item_id] = { sales: { store: storeVal, staff: staffObj } };
-    } else if (m.input_type === 'split_12' || m.input_type === 'split_6') {
-      let obj = {};
-      try { obj = v.detail_value ? JSON.parse(v.detail_value) : {}; } catch (e) {}
-      state.entry.draft[m.item_id] = { split: obj };
-    } else if (m.input_type === 'number' || m.input_type === 'percent' || m.input_type === 'narukatsu') {
-      state.entry.draft[m.item_id] = { num: v.num_value === '' ? '' : v.num_value };
-    } else {
-      state.entry.draft[m.item_id] = { text: v.detail_value || '' };
-    }
-  });
-}
-
-function renderActualForm() {
-  const items = getVisibleActualItems();
-  const area = document.getElementById('entryFormArea');
-  if (items.length === 0) {
-    area.innerHTML = `<div class="notice-card">この期間に記入する項目はありません。</div>`;
+function renderInputForm() {
+  const container = document.getElementById('inputFormContainer');
+  const items = getVisibleItemsForInput();
+  if (!items.length) {
+    container.innerHTML = `<div class="empty-note">この期間に記入する項目はありません。</div>`;
     return;
   }
 
-  const groups = groupByCategory(items);
-  area.innerHTML = groups.map((g, idx) => {
-    const open = state.entry.openCats[g.cat] !== undefined ? state.entry.openCats[g.cat] : (idx < 2);
-    const filled = g.items.filter(m => isActualFilled(m)).length;
+  // カテゴリー順にグループ化
+  const groups = [];
+  const map = {};
+  items.forEach(it => {
+    if (!map[it.category]) {
+      map[it.category] = { category: it.category, items: [] };
+      groups.push(map[it.category]);
+    }
+    map[it.category].items.push(it);
+  });
+
+  container.innerHTML = groups.map(g => {
+    const targetBox = buildTargetAboveHtml(g.category);
+    const itemsHtml = g.items.map(it => renderSingleInputItem(it)).join('');
     return `
-      <div class="cat-card ${open ? 'open' : ''}" data-cat="${escHtml(g.cat)}">
-        <button type="button" class="cat-header">
-          <span>${escHtml(g.cat)}</span>
-          <span class="cat-badge ${filled > 0 ? 'has-data' : ''}">${filled} / ${g.items.length}</span>
-        </button>
+      <article class="cat-card" data-category="${escHtml(g.category)}">
+        <header class="cat-header">
+          <h2 class="cat-title">${escHtml(g.category)}</h2>
+        </header>
         <div class="cat-body">
-          ${g.items.map(m => renderActualFieldHtml(m)).join('')}
+          ${targetBox}
+          ${itemsHtml}
         </div>
+      </article>
+    `;
+  }).join('');
+
+  bindDynamicInputEvents(container);
+}
+
+function renderSingleInputItem(it) {
+  const type = it.input_type;
+  const noteHtml = it.note ? `<span class="item-note">${escHtml(it.note)}</span>` : '';
+
+  // 1. スタッフ別数値＋ストア合計自動算出（売上・行コール実施人数）
+  if (type === 'staff_number') {
+    const staffs = getStoreStaffs(state.store);
+    const storeRec = findActual(it.item_id, '');
+    const storeDetail = parseJsonSafe(storeRec && storeRec.detail_value, {});
+    const otherVal = storeDetail.other !== undefined ? storeDetail.other : '';
+
+    let staffSum = 0;
+    const staffInputs = staffs.map(st => {
+      const sRec = findActual(it.item_id, st);
+      const val = sRec && sRec.num_value !== '' ? sRec.num_value : '';
+      staffSum += Number(val) || 0;
+      return `
+        <div class="mini-field">
+          <label>${escHtml(st)}</label>
+          <div class="input-with-unit">
+            <input type="number" inputmode="numeric" class="js-staff-num" data-item-id="${escHtml(it.item_id)}" data-staff="${escHtml(st)}" value="${escHtml(val)}" placeholder="0" />
+            <span class="unit-tag">${escHtml(it.unit)}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const total = staffSum + (Number(otherVal) || 0);
+    return `
+      <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="staff_number">
+        <div class="item-head">
+          <div>
+            <div class="item-label">${escHtml(it.item_name)}</div>
+            ${noteHtml}
+          </div>
+          <div class="auto-sum-bar">
+            <span>ストア合計：</span>
+            <span class="auto-sum-val js-staff-total" data-item-id="${escHtml(it.item_id)}">${fmtNum(total)}</span>
+            <span>${escHtml(it.unit)}</span>
+          </div>
+        </div>
+        <div class="staff-num-grid">
+          ${staffInputs}
+          <div class="mini-field">
+            <label>店舗共通 / その他</label>
+            <div class="input-with-unit">
+              <input type="number" inputmode="numeric" class="js-staff-other" data-item-id="${escHtml(it.item_id)}" value="${escHtml(otherVal)}" placeholder="0" />
+              <span class="unit-tag">${escHtml(it.unit)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // 2. 成る活 エリア別人数入力＋合計自動算出
+  if (type === 'narukatsu_area') {
+    const areas = getNarukatsuAreas(state.store);
+    const rec = findActual(it.item_id, '');
+    const savedObj = parseJsonSafe(rec && rec.detail_value, {});
+    const savedAreas = savedObj.areas || {};
+    let total = 0;
+
+    const areaInputs = areas.map(a => {
+      const val = savedAreas[a] !== undefined ? savedAreas[a] : '';
+      total += Number(val) || 0;
+      return `
+        <div class="mini-field">
+          <label>${escHtml(a)}</label>
+          <div class="input-with-unit">
+            <input type="number" inputmode="numeric" min="0" class="js-area-num" data-item-id="${escHtml(it.item_id)}" data-area="${escHtml(a)}" value="${escHtml(val)}" placeholder="0" />
+            <span class="unit-tag">人</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="narukatsu_area">
+        <div class="item-head">
+          <div>
+            <div class="item-label">${escHtml(it.item_name)}（エリア別）</div>
+            ${noteHtml}
+          </div>
+          <div class="auto-sum-bar">
+            <span>合計参加人数：</span>
+            <span class="auto-sum-val js-area-total" data-item-id="${escHtml(it.item_id)}">${fmtNum(total)}</span>
+            <span>人</span>
+          </div>
+        </div>
+        <div class="area-grid">${areaInputs}</div>
+      </div>
+    `;
+  }
+
+  // 3. 複数件明細入力（個別モノレコ・個別コトレコ・サポロー新規/固定・納車納品・SNS・販売/サービス準備・工房・会計発注）
+  if (ROW_SCHEMAS[type]) {
+    const schema = ROW_SCHEMAS[type];
+    const rec = findActual(it.item_id, '');
+    const savedRows = parseJsonSafe(rec && rec.detail_value, []);
+    const rows = Array.isArray(savedRows) && savedRows.length ? savedRows : [createEmptyRow(type)];
+    const sumHtml = buildRowSumPillHtml(it.item_id, type, rows);
+
+    return `
+      <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="${escHtml(type)}">
+        <div class="item-head">
+          <div>
+            <div class="item-label">${escHtml(it.item_name)}</div>
+            ${noteHtml}
+          </div>
+          ${sumHtml}
+        </div>
+        <div class="rows-list js-rows-list" data-item-id="${escHtml(it.item_id)}" data-schema="${escHtml(type)}">
+          ${rows.map((r, idx) => renderDetailRowHtml(type, r, idx)).join('')}
+        </div>
+        <button type="button" class="btn btn-add js-add-row" data-item-id="${escHtml(it.item_id)}" data-schema="${escHtml(type)}">${escHtml(schema.addLabel)}</button>
+      </div>
+    `;
+  }
+
+  // 4. 男女顧客種別12区分 / 顧客種別6区分
+  if (type === 'split_12' || type === 'split_6') {
+    const labels = type === 'split_12'
+      ? (state.config.visitGenders || [])
+      : (state.config.customerSegments || []);
+    const rec = findActual(it.item_id, '');
+    const savedMap = parseJsonSafe(rec && rec.detail_value, {});
+    let total = 0;
+    const boxes = labels.map(lbl => {
+      const val = savedMap[lbl] !== undefined ? savedMap[lbl] : '';
+      total += Number(val) || 0;
+      return `
+        <div class="mini-field">
+          <label>${escHtml(lbl)}</label>
+          <div class="input-with-unit">
+            <input type="number" inputmode="numeric" class="js-split-num" data-item-id="${escHtml(it.item_id)}" data-label="${escHtml(lbl)}" value="${escHtml(val)}" placeholder="0" />
+            <span class="unit-tag">${escHtml(it.unit)}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+    return `
+      <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="${escHtml(type)}">
+        <div class="item-head">
+          <div>
+            <div class="item-label">${escHtml(it.item_name)}</div>
+            ${noteHtml}
+          </div>
+          <div class="auto-sum-bar">
+            <span>合計：</span>
+            <span class="auto-sum-val js-split-total" data-item-id="${escHtml(it.item_id)}">${fmtNum(total)}</span>
+            <span>${escHtml(it.unit)}</span>
+          </div>
+        </div>
+        <div class="split-grid">${boxes}</div>
+      </div>
+    `;
+  }
+
+  // 5. 単一数値・パーセント
+  if (type === 'number' || type === 'percent') {
+    const rec = findActual(it.item_id, '');
+    const val = rec && rec.num_value !== '' ? rec.num_value : '';
+    const step = type === 'percent' ? '0.1' : '1';
+    return `
+      <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="${escHtml(type)}">
+        <div class="item-head">
+          <div>
+            <div class="item-label">${escHtml(it.item_name)}</div>
+            ${noteHtml}
+          </div>
+        </div>
+        <div class="input-with-unit" style="max-width:260px;">
+          <input type="number" step="${step}" inputmode="decimal" class="js-simple-num" data-item-id="${escHtml(it.item_id)}" value="${escHtml(val)}" placeholder="0" />
+          <span class="unit-tag">${escHtml(it.unit)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  // 6. テキスト（PDCA・自由記述）
+  const rec = findActual(it.item_id, '');
+  const txt = rec ? (rec.detail_value || '') : '';
+  return `
+    <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="text">
+      <div class="item-head">
+        <div>
+          <div class="item-label">${escHtml(it.item_name)}</div>
+          ${noteHtml}
+        </div>
+      </div>
+      <textarea class="js-simple-text" data-item-id="${escHtml(it.item_id)}" placeholder="${escHtml(it.item_name)}を記入">${escHtml(txt)}</textarea>
+    </div>
+  `;
+}
+
+function createEmptyRow(schemaKey) {
+  const obj = {};
+  const schema = ROW_SCHEMAS[schemaKey];
+  schema.fields.forEach(f => {
+    obj[f.key] = (f.type === 'staff') ? (state.staff || '') : '';
+  });
+  return obj;
+}
+
+function renderDetailRowHtml(schemaKey, rowData, idx) {
+  const schema = ROW_SCHEMAS[schemaKey];
+  const fieldsHtml = schema.fields.map(f => {
+    const val = rowData && rowData[f.key] !== undefined ? rowData[f.key] : '';
+    const wideCls = f.wide ? ' field-wide' : '';
+    if (f.type === 'staff') {
+      return `
+        <div class="field-cell${wideCls}">
+          <label>${escHtml(f.label)}</label>
+          <select class="js-row-field" data-field="${escHtml(f.key)}">
+            ${buildStaffOptionsHtml(state.store, val, true)}
+          </select>
+        </div>
+      `;
+    }
+    if (f.type === 'number') {
+      return `
+        <div class="field-cell${wideCls}">
+          <label>${escHtml(f.label)}</label>
+          <input type="number" inputmode="numeric" class="js-row-field" data-field="${escHtml(f.key)}" value="${escHtml(val)}" placeholder="${escHtml(f.placeholder || '')}" />
+        </div>
+      `;
+    }
+    return `
+      <div class="field-cell${wideCls}">
+        <label>${escHtml(f.label)}</label>
+        <input type="text" class="js-row-field" data-field="${escHtml(f.key)}" value="${escHtml(val)}" placeholder="${escHtml(f.placeholder || '')}" />
       </div>
     `;
   }).join('');
 
-  attachAccordionEvents(area);
-  attachActualFieldEvents(area);
-}
-
-function isActualFilled(m) {
-  const d = state.entry.draft[m.item_id];
-  if (!d) return false;
-  if (d.sales) {
-    const hasStore = d.sales.store !== '' && d.sales.store !== undefined && d.sales.store !== null;
-    const hasStaff = Object.values(d.sales.staff || {}).some(v => v !== '' && v !== undefined && v !== null);
-    return hasStore || hasStaff;
-  }
-  if (m.input_type === 'split_12' || m.input_type === 'split_6') {
-    return Object.values(d.split || {}).some(v => v !== '' && v !== undefined && v !== null);
-  }
-  if (d.num !== undefined) return d.num !== '';
-  return !!(d.text && d.text.trim());
-}
-
-function renderActualFieldHtml(m) {
-  const d = state.entry.draft[m.item_id] || {};
-  const scopeTag = m.scope_staff
-    ? `<span class="scope-tag staff">${m.scope_store ? 'ストア＋個人' : '個人'}</span>`
-    : `<span class="scope-tag">ストア</span>`;
-
-  // 各項目上部に週・月目標を表示
-  const targetBoxHtml = renderItemTargetsBoxHtml(m);
-
-  let body = '';
-  if (m.item_id === 'sales_total') {
-    body = renderSalesStoreStaffHtml(m.item_id, d.sales || { store: '', staff: {} }, state.user.store);
-  } else if (m.input_type === 'split_12') {
-    body = renderSplit12Html(m.item_id, d.split || {}, '人');
-  } else if (m.input_type === 'split_6') {
-    body = renderSplit6Html(m.item_id, d.split || {}, '円');
-  } else if (m.input_type === 'narukatsu') {
-    const dow = parseYmd(state.entry.periodKey).getDay();
-    let dayHint = '';
-    if ([2, 3, 4].includes(dow)) dayHint = '<p class="hint-text">平日（火・水・木）の成る活として平均集計されます</p>';
-    else if (dow === 6 || dow === 0) dayHint = '<p class="hint-text">土日の成る活として平均集計されます</p>';
-    else dayHint = '<p class="hint-text">※ 成る活は通常 火・水・木・土・日 に記入します</p>';
-    body = `
-      <div class="num-input-wrap">
-        <input type="number" inputmode="numeric" class="input-field act-num-input" data-id="${m.item_id}" value="${escHtml(d.num)}" placeholder="0" />
-        <span class="unit-label">人</span>
-      </div>
-      ${dayHint}
-    `;
-  } else if (m.input_type === 'number' || m.input_type === 'percent') {
-    const step = m.input_type === 'percent' ? '0.1' : '1';
-    const mode = m.input_type === 'percent' ? 'decimal' : 'numeric';
-    body = `
-      <div class="num-input-wrap">
-        <input type="number" step="${step}" inputmode="${mode}" class="input-field act-num-input" data-id="${m.item_id}" value="${escHtml(d.num)}" placeholder="数値を入力" />
-        <span class="unit-label">${escHtml(m.unit || '')}</span>
-      </div>
-    `;
-  } else {
-    body = `<textarea class="input-field act-text-input" data-id="${m.item_id}" placeholder="内容・振り返りを記入">${escHtml(d.text || '')}</textarea>`;
-  }
-
   return `
-    <div class="field-block">
-      <div class="field-head">
-        <span class="field-title">${escHtml(m.item_name)}</span>
-        ${scopeTag}
+    <div class="detail-row-card js-detail-row">
+      <div class="detail-row-top">
+        <span class="row-idx-badge">明細 #${idx + 1}</span>
+        <button type="button" class="btn btn-danger-outline js-remove-row">削除</button>
       </div>
-      ${targetBoxHtml}
-      ${body}
+      <div class="detail-fields-grid">${fieldsHtml}</div>
     </div>
   `;
 }
 
-function renderSplit12Html(id, obj, unit) {
-  const segs = state.master.genderSegments;
-  const male = segs.slice(0, 6);
-  const female = segs.slice(6, 12);
-  const mSum = male.reduce((a, k) => a + (Number(obj[k]) || 0), 0);
-  const fSum = female.reduce((a, k) => a + (Number(obj[k]) || 0), 0);
-
-  const cell = k => `
-    <div class="split-cell">
-      <label>${escHtml(k.replace(/^男性|^女性/, ''))}</label>
-      <input type="number" inputmode="numeric" class="input-field split-input" data-id="${id}" data-seg="${escHtml(k)}" value="${escHtml(obj[k] ?? '')}" placeholder="0" />
-    </div>
-  `;
-  return `
-    <div class="split-section-title">男性</div>
-    <div class="split-grid">${male.map(cell).join('')}</div>
-    <div class="split-section-title">女性</div>
-    <div class="split-grid">${female.map(cell).join('')}</div>
-    <div class="auto-sum-bar" id="sumbar-${id}">
-      <span>男性計: ${mSum.toLocaleString()}${unit}</span>
-      <span>女性計: ${fSum.toLocaleString()}${unit}</span>
-      <span>総合計: ${(mSum + fSum).toLocaleString()}${unit}</span>
-    </div>
-  `;
+function calcRowSumInfo(schemaKey, rows) {
+  const filled = rows.filter(isRowFilled);
+  const schema = ROW_SCHEMAS[schemaKey];
+  if (schemaKey === 'rows_workshop') {
+    const tSum = filled.reduce((s, r) => s + (Number(r.targetMin) || 0), 0);
+    const aSum = filled.reduce((s, r) => s + (Number(r.actualMin) || 0), 0);
+    return { count: filled.length, sum: aSum, targetSum: tSum };
+  }
+  if (schema.sumField) {
+    const sum = filled.reduce((s, r) => s + (Number(r[schema.sumField]) || 0), 0);
+    return { count: filled.length, sum };
+  }
+  return { count: filled.length, sum: null };
 }
 
-function renderSplit6Html(id, obj, unit) {
-  const segs = state.master.customerSegments;
-  const total = segs.reduce((a, k) => a + (Number(obj[k]) || 0), 0);
-  return `
-    <div class="split-grid">
-      ${segs.map(k => `
-        <div class="split-cell">
-          <label>${escHtml(k)}</label>
-          <input type="number" inputmode="numeric" class="input-field split-input" data-id="${id}" data-seg="${escHtml(k)}" value="${escHtml(obj[k] ?? '')}" placeholder="0" />
-        </div>
-      `).join('')}
-    </div>
-    <div class="auto-sum-bar" id="sumbar-${id}">
-      <span>合計: ${total.toLocaleString()}${unit}</span>
-    </div>
-  `;
+function buildRowSumPillHtml(itemId, schemaKey, rows) {
+  const info = calcRowSumInfo(schemaKey, rows);
+  const schema = ROW_SCHEMAS[schemaKey];
+  let inner = `<span>件数：<strong class="js-row-count">${info.count}</strong>件</span>`;
+  if (schemaKey === 'rows_workshop') {
+    const diff = info.sum - info.targetSum;
+    const diffStr = diff > 0 ? `+${diff}分` : `${diff}分`;
+    inner += `<span>／ 目標合計：<strong class="js-row-target-sum">${fmtNum(info.targetSum)}</strong>分</span>`;
+    inner += `<span>／ 実時間合計：<span class="auto-sum-val js-row-sum">${fmtNum(info.sum)}</span>分（差 ${diffStr}）</span>`;
+  } else if (schema.sumField) {
+    const lbl = schema.sumUnit === '円' ? '当日合計金額' : '合計時間';
+    inner += `<span>／ ${lbl}：<span class="auto-sum-val js-row-sum">${fmtNum(info.sum)}</span>${escHtml(schema.sumUnit)}</span>`;
+  }
+  return `<div class="auto-sum-bar js-row-sum-bar" data-item-id="${escHtml(itemId)}">${inner}</div>`;
 }
 
-function attachActualFieldEvents(area) {
-  area.querySelectorAll('.sales-store-input').forEach(inp => {
-    inp.addEventListener('input', () => {
-      const id = inp.dataset.id;
-      if (!state.entry.draft[id]) state.entry.draft[id] = { sales: { store: '', staff: {} } };
-      state.entry.draft[id].sales.store = inp.value;
-      updateCatBadges(area, getVisibleActualItems(), isActualFilled);
-    });
-  });
-  area.querySelectorAll('.sales-staff-input').forEach(inp => {
-    inp.addEventListener('input', () => {
-      const id = inp.dataset.id;
-      const st = inp.dataset.staff;
-      if (!state.entry.draft[id]) state.entry.draft[id] = { sales: { store: '', staff: {} } };
-      state.entry.draft[id].sales.staff[st] = inp.value;
-      updateSalesRefBar(id, state.entry.draft[id].sales.staff, state.user.store);
-      updateCatBadges(area, getVisibleActualItems(), isActualFilled);
-    });
-  });
-  area.querySelectorAll('.act-num-input').forEach(inp => {
-    inp.addEventListener('input', () => {
-      state.entry.draft[inp.dataset.id] = { num: inp.value };
-      updateCatBadges(area, getVisibleActualItems(), isActualFilled);
-    });
-  });
-  area.querySelectorAll('.act-text-input').forEach(inp => {
-    inp.addEventListener('input', () => {
-      state.entry.draft[inp.dataset.id] = { text: inp.value };
-      updateCatBadges(area, getVisibleActualItems(), isActualFilled);
-    });
-  });
-  area.querySelectorAll('.split-input').forEach(inp => {
-    inp.addEventListener('input', () => {
-      const id = inp.dataset.id;
-      const seg = inp.dataset.seg;
-      if (!state.entry.draft[id]) state.entry.draft[id] = { split: {} };
-      state.entry.draft[id].split[seg] = inp.value;
-      updateSplitSumBar(id, state.entry.draft[id].split);
-      updateCatBadges(area, getVisibleActualItems(), isActualFilled);
-    });
-  });
+function isRowFilled(rowObj) {
+  return Object.keys(rowObj).some(k => k !== 'staff' && String(rowObj[k] || '').trim() !== '');
 }
 
-function updateSplitSumBar(id, obj) {
-  const bar = document.getElementById('sumbar-' + id);
-  if (!bar) return;
-  const is12 = state.master.genderSegments.some(k => Object.prototype.hasOwnProperty.call(obj, k)) || id.includes('visit_gender');
-  if (is12) {
-    const segs = state.master.genderSegments;
-    const mSum = segs.slice(0, 6).reduce((a, k) => a + (Number(obj[k]) || 0), 0);
-    const fSum = segs.slice(6, 12).reduce((a, k) => a + (Number(obj[k]) || 0), 0);
-    bar.innerHTML = `<span>男性計: ${mSum.toLocaleString()}人</span><span>女性計: ${fSum.toLocaleString()}人</span><span>総合計: ${(mSum + fSum).toLocaleString()}人</span>`;
-  } else {
-    const total = state.master.customerSegments.reduce((a, k) => a + (Number(obj[k]) || 0), 0);
-    bar.innerHTML = `<span>合計: ${total.toLocaleString()}円</span>`;
+function readRowsFromListEl(listEl) {
+  const rows = [];
+  listEl.querySelectorAll('.js-detail-row').forEach(card => {
+    const obj = {};
+    card.querySelectorAll('.js-row-field').forEach(inp => {
+      obj[inp.dataset.field] = inp.value.trim();
+    });
+    rows.push(obj);
+  });
+  return rows;
+}
+
+function updateRowBadgesAndSum(blockEl) {
+  const itemId = blockEl.dataset.itemBlock;
+  const schemaKey = blockEl.dataset.inputType;
+  const listEl = blockEl.querySelector('.js-rows-list');
+  listEl.querySelectorAll('.js-detail-row').forEach((card, idx) => {
+    const b = card.querySelector('.row-idx-badge');
+    if (b) b.textContent = `明細 #${idx + 1}`;
+  });
+  const rows = readRowsFromListEl(listEl);
+  const oldBar = blockEl.querySelector('.js-row-sum-bar');
+  if (oldBar) {
+    oldBar.outerHTML = buildRowSumPillHtml(itemId, schemaKey, rows);
   }
 }
 
-// ==============================================================================
-// 目標ドラフト初期化＆フォーム描画
-// ==============================================================================
-function getVisibleTargetItems() {
-  const { periodType } = state.entry;
-  const isWeb = state.user.store === '🟪ウェブ';
-  return state.master.targetMaster.filter(m => {
-    if (isWeb && !m.web_target) return false;
-    return periodType === 'week' ? m.in_week : m.in_month;
+function bindDynamicInputEvents(container) {
+  // スタッフ別数値の自動合計
+  container.addEventListener('input', (e) => {
+    const t = e.target;
+    document.getElementById('inputSaveStatus').textContent = '未保存の変更があります';
+
+    if (t.classList.contains('js-staff-num') || t.classList.contains('js-staff-other')) {
+      const id = t.dataset.itemId;
+      const blk = container.querySelector(`[data-item-block="${id}"]`);
+      let sum = 0;
+      blk.querySelectorAll('.js-staff-num, .js-staff-other').forEach(inp => sum += Number(inp.value) || 0);
+      blk.querySelector('.js-staff-total').textContent = fmtNum(sum);
+    }
+
+    if (t.classList.contains('js-area-num')) {
+      const id = t.dataset.itemId;
+      const blk = container.querySelector(`[data-item-block="${id}"]`);
+      let sum = 0;
+      blk.querySelectorAll('.js-area-num').forEach(inp => sum += Number(inp.value) || 0);
+      blk.querySelector('.js-area-total').textContent = fmtNum(sum);
+    }
+
+    if (t.classList.contains('js-split-num')) {
+      const id = t.dataset.itemId;
+      const blk = container.querySelector(`[data-item-block="${id}"]`);
+      let sum = 0;
+      blk.querySelectorAll('.js-split-num').forEach(inp => sum += Number(inp.value) || 0);
+      blk.querySelector('.js-split-total').textContent = fmtNum(sum);
+    }
+
+    if (t.classList.contains('js-row-field')) {
+      const blk = t.closest('[data-item-block]');
+      if (blk) updateRowBadgesAndSum(blk);
+    }
   });
-}
 
-function initTargetDraft(values) {
-  const weekDates = state.entry.periodType === 'week' ? getWeekDates(state.entry.periodKey) : [];
-  getVisibleTargetItems().forEach(m => {
-    const v = values[m.target_id] || {};
-    let parsed = null;
-    try { parsed = v.detail_json ? JSON.parse(v.detail_json) : null; } catch (e) {}
+  // 複数行追加・削除
+  container.addEventListener('click', (e) => {
+    const addBtn = e.target.closest('.js-add-row');
+    if (addBtn) {
+      const blk = addBtn.closest('[data-item-block]');
+      const schemaKey = addBtn.dataset.schema;
+      const listEl = blk.querySelector('.js-rows-list');
+      const idx = listEl.querySelectorAll('.js-detail-row').length;
+      listEl.insertAdjacentHTML('beforeend', renderDetailRowHtml(schemaKey, createEmptyRow(schemaKey), idx));
+      updateRowBadgesAndSum(blk);
+      return;
+    }
 
-    if (m.target_id === 't_sales_total') {
-      const storeVal = (parsed && parsed.store !== undefined) ? parsed.store : (v.total_number ?? '');
-      const staffObj = (parsed && parsed.staff && typeof parsed.staff === 'object') ? parsed.staff : {};
-      state.entry.draft[m.target_id] = { sales: { store: storeVal, staff: staffObj } };
-    } else if (m.ui_type === 'simple_number' || m.ui_type === 'simple_percent') {
-      state.entry.draft[m.target_id] = { num: v.total_number ?? '' };
-    } else if (m.ui_type === 'simple_text') {
-      state.entry.draft[m.target_id] = { text: v.memo || '' };
-    } else if (m.ui_type === 'narukatsu_target') {
-      state.entry.draft[m.target_id] = {
-        weekday: parsed && parsed.weekday !== undefined ? parsed.weekday : '',
-        weekend: parsed && parsed.weekend !== undefined ? parsed.weekend : ''
-      };
-    } else if (m.ui_type === 'split_12' || m.ui_type === 'split_6') {
-      state.entry.draft[m.target_id] = { split: parsed || {} };
-    } else if (m.ui_type === 'item_metric_list' || m.ui_type === 'item_dual_metric_list' || m.ui_type === 'delivery_amount') {
-      state.entry.draft[m.target_id] = { rows: (parsed && Array.isArray(parsed.rows)) ? parsed.rows : [] };
-    } else if (m.ui_type === 'daily_schedule') {
-      state.entry.draft[m.target_id] = { days: (parsed && parsed.days) ? parsed.days : {} };
-      if (weekDates.length) state.entry.activeDays[m.target_id] = weekDates[0].ymd;
-    } else if (m.ui_type === 'customer_amount' || m.ui_type === 'customer_plan') {
-      if (state.entry.periodType === 'week') {
-        state.entry.draft[m.target_id] = { days: (parsed && parsed.days) ? parsed.days : {} };
-        if (weekDates.length) state.entry.activeDays[m.target_id] = weekDates[0].ymd;
+    const delBtn = e.target.closest('.js-remove-row');
+    if (delBtn) {
+      const blk = delBtn.closest('[data-item-block]');
+      const listEl = blk.querySelector('.js-rows-list');
+      const card = delBtn.closest('.js-detail-row');
+      if (listEl.querySelectorAll('.js-detail-row').length > 1) {
+        card.remove();
       } else {
-        state.entry.draft[m.target_id] = { rows: (parsed && Array.isArray(parsed.rows)) ? parsed.rows : [] };
+        // 最後の1行は中身をクリア
+        card.querySelectorAll('input').forEach(inp => inp.value = '');
       }
+      updateRowBadgesAndSum(blk);
+      document.getElementById('inputSaveStatus').textContent = '未保存の変更があります';
     }
   });
 }
 
-function isTargetFilled(m) {
-  const d = state.entry.draft[m.target_id];
-  if (!d) return false;
-  if (d.sales) {
-    const hasStore = d.sales.store !== '' && d.sales.store !== undefined && d.sales.store !== null;
-    const hasStaff = Object.values(d.sales.staff || {}).some(v => v !== '' && v !== undefined && v !== null);
-    return hasStore || hasStaff;
+async function handleSaveActuals() {
+  const container = document.getElementById('inputFormContainer');
+  const blocks = container.querySelectorAll('[data-item-block]');
+  const records = [];
+
+  const baseMeta = {
+    period_type: state.inputPeriod,
+    target_date: state.inputPeriod === 'day' ? state.inputDate : (state.inputPeriod === 'week' ? state.inputWeekKey : `${state.inputMonth}-01`),
+    week_key: state.inputPeriod === 'month' ? '' : state.inputWeekKey,
+    year_month: state.inputMonth,
+    store: state.store
+  };
+
+  blocks.forEach(blk => {
+    const itemId = blk.dataset.itemBlock;
+    const type = blk.dataset.inputType;
+
+    if (type === 'staff_number') {
+      let total = 0;
+      const staffMap = {};
+      blk.querySelectorAll('.js-staff-num').forEach(inp => {
+        const st = inp.dataset.staff;
+        const raw = inp.value.trim();
+        const num = raw === '' ? '' : Number(raw);
+        if (num !== '') total += num;
+        staffMap[st] = num;
+        records.push(Object.assign({}, baseMeta, {
+          staff: st,
+          item_id: itemId,
+          num_value: num,
+          detail_value: ''
+        }));
+      });
+      const otherRaw = blk.querySelector('.js-staff-other').value.trim();
+      const otherNum = otherRaw === '' ? '' : Number(otherRaw);
+      if (otherNum !== '') total += otherNum;
+
+      const hasAny = Object.values(staffMap).some(v => v !== '') || otherNum !== '';
+      records.push(Object.assign({}, baseMeta, {
+        staff: '',
+        item_id: itemId,
+        num_value: hasAny ? total : '',
+        detail_value: JSON.stringify({ staffs: staffMap, other: otherNum })
+      }));
+      return;
+    }
+
+    if (type === 'narukatsu_area') {
+      const areaMap = {};
+      let total = 0;
+      let hasAny = false;
+      blk.querySelectorAll('.js-area-num').forEach(inp => {
+        const a = inp.dataset.area;
+        const raw = inp.value.trim();
+        const n = raw === '' ? 0 : Number(raw);
+        if (raw !== '') hasAny = true;
+        areaMap[a] = n;
+        total += n;
+      });
+      records.push(Object.assign({}, baseMeta, {
+        staff: '',
+        item_id: itemId,
+        num_value: hasAny ? total : '',
+        detail_value: hasAny ? JSON.stringify({
+          dayKind: getDayKind(state.inputDate),
+          areas: areaMap,
+          total
+        }) : ''
+      }));
+      return;
+    }
+
+    if (ROW_SCHEMAS[type]) {
+      const schema = ROW_SCHEMAS[type];
+      const listEl = blk.querySelector('.js-rows-list');
+      const allRows = readRowsFromListEl(listEl);
+      const filled = allRows.filter(isRowFilled);
+      const info = calcRowSumInfo(type, filled);
+
+      records.push(Object.assign({}, baseMeta, {
+        staff: '',
+        item_id: itemId,
+        num_value: filled.length ? (schema.sumField ? info.sum : filled.length) : '',
+        detail_value: filled.length ? JSON.stringify(filled) : ''
+      }));
+
+      // 自動合計項目（個別モノレコ金額・納品金額・発注金額）にも自動同期保存
+      if (schema.linkedAutoId && schema.linkedAutoId[itemId]) {
+        const linkedId = schema.linkedAutoId[itemId];
+        records.push(Object.assign({}, baseMeta, {
+          staff: '',
+          item_id: linkedId,
+          num_value: filled.length ? info.sum : '',
+          detail_value: ''
+        }));
+      }
+      return;
+    }
+
+    if (type === 'split_12' || type === 'split_6') {
+      const map = {};
+      let total = 0;
+      let hasAny = false;
+      blk.querySelectorAll('.js-split-num').forEach(inp => {
+        const raw = inp.value.trim();
+        const n = raw === '' ? 0 : Number(raw);
+        if (raw !== '') hasAny = true;
+        map[inp.dataset.label] = n;
+        total += n;
+      });
+      records.push(Object.assign({}, baseMeta, {
+        staff: '',
+        item_id: itemId,
+        num_value: hasAny ? total : '',
+        detail_value: hasAny ? JSON.stringify(map) : ''
+      }));
+      return;
+    }
+
+    if (type === 'number' || type === 'percent') {
+      const raw = blk.querySelector('.js-simple-num').value.trim();
+      records.push(Object.assign({}, baseMeta, {
+        staff: '',
+        item_id: itemId,
+        num_value: raw === '' ? '' : Number(raw),
+        detail_value: ''
+      }));
+      return;
+    }
+
+    const txt = blk.querySelector('.js-simple-text').value.trim();
+    records.push(Object.assign({}, baseMeta, {
+      staff: '',
+      item_id: itemId,
+      num_value: '',
+      detail_value: txt
+    }));
+  });
+
+  showLoading('実績を保存中...');
+  try {
+    const res = await apiCall('saveActuals', { records });
+    document.getElementById('inputSaveStatus').textContent = `保存完了（${res.updatedAt}）`;
+    showToast('実績を保存しました');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    hideLoading();
   }
-  if (d.num !== undefined) return d.num !== '';
-  if (d.text !== undefined) return !!d.text.trim();
-  if (d.weekday !== undefined) return d.weekday !== '' || d.weekend !== '';
-  if (d.split) return Object.values(d.split).some(v => v !== '' && v !== undefined);
-  if (d.rows) return d.rows.length > 0;
-  if (d.days) return Object.values(d.days).some(arr => Array.isArray(arr) && arr.length > 0);
-  return false;
+}
+
+/* =========================================================
+ * タブ2：目標設定（成る活エリア目標・行コールスタッフ別目標対応）
+ * ========================================================= */
+async function loadTargetTab() {
+  const mode = state.targetPeriod;
+  const periodKey = mode === 'week' ? state.targetWeekKey : state.targetMonth;
+  const metaBar = document.getElementById('targetMetaBar');
+
+  if (mode === 'week') {
+    renderDateControls('targetDateControls', 'week', state.targetWeekKey, (val) => {
+      state.targetWeekKey = val;
+      loadTargetTab();
+    });
+    metaBar.innerHTML = `
+      <span>対象週：<strong>${escHtml(getWeekRangeLabel(state.targetWeekKey))}</strong></span>
+      <span class="badge badge-teal">金曜スタート週目標</span>
+    `;
+  } else {
+    renderDateControls('targetDateControls', 'month', state.targetMonth, (val) => {
+      state.targetMonth = val;
+      loadTargetTab();
+    });
+    const prevWed = getLastWednesdayOfPrevMonth(state.targetMonth);
+    metaBar.innerHTML = `
+      <span>対象月：<strong>${escHtml(state.targetMonth)}</strong></span>
+      <span class="badge badge-teal">目標確定目安（前月最終水曜）：${escHtml(prevWed)}</span>
+    `;
+  }
+
+  showLoading('目標データを読み込み中...');
+  try {
+    const res = await apiCall('getTargets', {
+      store: state.store,
+      period_type: mode,
+      period_key: periodKey
+    });
+    state.targetSaved = res.targets || [];
+    renderTargetForm();
+    document.getElementById('targetSaveStatus').textContent = '読み込み完了';
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function findSavedTarget(targetId, staff = '') {
+  return state.targetSaved.find(r => r.target_id === targetId && String(r.staff || '') === String(staff || '')) || null;
 }
 
 function renderTargetForm() {
-  const items = getVisibleTargetItems();
-  const area = document.getElementById('entryFormArea');
-  if (items.length === 0) {
-    area.innerHTML = `<div class="notice-card">この期間に記入する目標項目はありません。</div>`;
+  const container = document.getElementById('targetFormContainer');
+  const mode = state.targetPeriod;
+  const isWeb = state.store === '🟪ウェブ';
+  const defs = state.targets.filter(t => {
+    if (isWeb && !t.web_target) return false;
+    return mode === 'week' ? !!t.in_week : !!t.in_month;
+  });
+
+  if (!defs.length) {
+    container.innerHTML = `<div class="empty-note">この期間に設定する目標項目はありません。</div>`;
     return;
   }
 
-  const groups = groupByCategory(items);
-  area.innerHTML = groups.map((g, idx) => {
-    const open = state.entry.openCats[g.cat] !== undefined ? state.entry.openCats[g.cat] : (idx < 2);
-    const filled = g.items.filter(m => isTargetFilled(m)).length;
+  const groups = [];
+  const map = {};
+  defs.forEach(t => {
+    if (!map[t.category]) {
+      map[t.category] = { category: t.category, defs: [] };
+      groups.push(map[t.category]);
+    }
+    map[t.category].defs.push(t);
+  });
+
+  container.innerHTML = groups.map(g => `
+    <article class="cat-card">
+      <header class="cat-header"><h2 class="cat-title">${escHtml(g.category)}</h2></header>
+      <div class="cat-body">
+        ${g.defs.map(renderSingleTargetDef).join('')}
+      </div>
+    </article>
+  `).join('');
+
+  bindTargetFormEvents(container);
+}
+
+function renderSingleTargetDef(t) {
+  const ui = t.ui_type;
+  const cfg = parseJsonSafe(t.config_json, {});
+  const noteHtml = t.note ? `<span class="item-note">${escHtml(t.note)}</span>` : '';
+
+  // 1. スタッフ別目標＋ストア合計自動算出（売上目標・行コール実施人数目標）
+  if (ui === 'staff_number') {
+    const staffs = getStoreStaffs(state.store);
+    const storeRec = findSavedTarget(t.target_id, '');
+    const det = parseJsonSafe(storeRec && storeRec.detail_json, {});
+    const otherVal = det.other !== undefined ? det.other : '';
+    let sum = Number(otherVal) || 0;
+
+    const boxes = staffs.map(st => {
+      const r = findSavedTarget(t.target_id, st);
+      const val = r && r.total_number !== '' ? r.total_number : '';
+      sum += Number(val) || 0;
+      return `
+        <div class="mini-field">
+          <label>${escHtml(st)}</label>
+          <div class="input-with-unit">
+            <input type="number" inputmode="numeric" class="js-t-staff-num" data-target-id="${escHtml(t.target_id)}" data-staff="${escHtml(st)}" value="${escHtml(val)}" placeholder="0" />
+            <span class="unit-tag">${escHtml(t.unit)}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
     return `
-      <div class="cat-card ${open ? 'open' : ''}" data-cat="${escHtml(g.cat)}">
-        <button type="button" class="cat-header">
-          <span>${escHtml(g.cat)}</span>
-          <span class="cat-badge ${filled > 0 ? 'has-data' : ''}">${filled} / ${g.items.length}</span>
-        </button>
-        <div class="cat-body">
-          ${g.items.map(m => `
-            <div class="field-block" id="tfield-${m.target_id}">
-              <div class="field-head">
-                <span class="field-title">${escHtml(m.item_name)}</span>
-                <span class="scope-tag ${m.scope_staff ? 'staff' : ''}">${m.scope_staff ? 'ストア＋個人' : 'ストア'}</span>
-              </div>
-              <div class="target-widget" id="twidget-${m.target_id}"></div>
+      <div class="item-block" data-target-block="${escHtml(t.target_id)}" data-ui-type="staff_number">
+        <div class="item-head">
+          <div><div class="item-label">${escHtml(t.item_name)}</div>${noteHtml}</div>
+          <div class="auto-sum-bar">
+            <span>ストア合計目標：</span>
+            <span class="auto-sum-val js-t-staff-total">${fmtNum(sum)}</span>
+            <span>${escHtml(t.unit)}</span>
+          </div>
+        </div>
+        <div class="staff-num-grid">
+          ${boxes}
+          <div class="mini-field">
+            <label>店舗共通 / その他</label>
+            <div class="input-with-unit">
+              <input type="number" inputmode="numeric" class="js-t-staff-other" data-target-id="${escHtml(t.target_id)}" value="${escHtml(otherVal)}" placeholder="0" />
+              <span class="unit-tag">${escHtml(t.unit)}</span>
             </div>
-          `).join('')}
+          </div>
         </div>
       </div>
+    `;
+  }
+
+  // 2. 成る活 エリア別目標（平日・土日それぞれ入力＋合計自動算出）
+  if (ui === 'narukatsu_area_target') {
+    const areas = getNarukatsuAreas(state.store);
+    const rec = findSavedTarget(t.target_id, '');
+    const saved = parseJsonSafe(rec && rec.detail_json, {});
+    const savedAreas = saved.areas || {};
+    let wSum = 0, eSum = 0;
+
+    const rowsHtml = areas.map(a => {
+      const obj = savedAreas[a] || {};
+      const wv = obj.weekday !== undefined ? obj.weekday : '';
+      const ev = obj.weekend !== undefined ? obj.weekend : '';
+      wSum += Number(wv) || 0;
+      eSum += Number(ev) || 0;
+      return `
+        <tr>
+          <td><strong>${escHtml(a)}</strong></td>
+          <td><input type="number" min="0" inputmode="numeric" class="js-t-naru-w" data-area="${escHtml(a)}" value="${escHtml(wv)}" placeholder="0" /></td>
+          <td><input type="number" min="0" inputmode="numeric" class="js-t-naru-e" data-area="${escHtml(a)}" value="${escHtml(ev)}" placeholder="0" /></td>
+        </tr>
+      `;
+    }).join('');
+
+    return `
+      <div class="item-block" data-target-block="${escHtml(t.target_id)}" data-ui-type="narukatsu_area_target">
+        <div class="item-head">
+          <div><div class="item-label">${escHtml(t.item_name)}</div>${noteHtml}</div>
+          <div class="auto-sum-bar">
+            <span>平日合計：<strong class="js-t-naru-w-sum">${fmtNum(wSum)}</strong>人</span>
+            <span>／ 土日合計：<strong class="js-t-naru-e-sum">${fmtNum(eSum)}</strong>人</span>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="area-target-table">
+            <thead><tr><th>エリア</th><th>平日（火水木）目標（人）</th><th>土日 目標（人）</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+            <tfoot>
+              <tr>
+                <td>合計（自動算出）</td>
+                <td><span class="js-t-naru-w-sum-foot">${fmtNum(wSum)}</span> 人</td>
+                <td><span class="js-t-naru-e-sum-foot">${fmtNum(eSum)}</span> 人</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  // 3. 12区分 / 6区分目標
+  if (ui === 'split_12' || ui === 'split_6') {
+    const labels = ui === 'split_12' ? (state.config.visitGenders || []) : (state.config.customerSegments || []);
+    const rec = findSavedTarget(t.target_id, '');
+    const savedMap = parseJsonSafe(rec && rec.detail_json, {});
+    let total = 0;
+    const boxes = labels.map(lbl => {
+      const val = savedMap[lbl] !== undefined ? savedMap[lbl] : '';
+      total += Number(val) || 0;
+      return `
+        <div class="mini-field">
+          <label>${escHtml(lbl)}</label>
+          <div class="input-with-unit">
+            <input type="number" inputmode="numeric" class="js-t-split-num" data-label="${escHtml(lbl)}" value="${escHtml(val)}" placeholder="0" />
+            <span class="unit-tag">${escHtml(t.unit)}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+    return `
+      <div class="item-block" data-target-block="${escHtml(t.target_id)}" data-ui-type="${escHtml(ui)}">
+        <div class="item-head">
+          <div><div class="item-label">${escHtml(t.item_name)}</div>${noteHtml}</div>
+          <div class="auto-sum-bar"><span>合計：</span><span class="auto-sum-val js-t-split-total">${fmtNum(total)}</span><span>${escHtml(t.unit)}</span></div>
+        </div>
+        <div class="split-grid">${boxes}</div>
+      </div>
+    `;
+  }
+
+  // 4. リスト型目標（item_metric_list / item_dual_metric_list / customer_amount / customer_plan / delivery_amount / daily_schedule）
+  if (['item_metric_list', 'item_dual_metric_list', 'customer_amount', 'customer_plan', 'delivery_amount', 'daily_schedule'].includes(ui)) {
+    const rec = findSavedTarget(t.target_id, '');
+    const savedRows = parseJsonSafe(rec && rec.detail_json, []);
+    const fields = getTargetListFields(ui, cfg);
+    const rows = Array.isArray(savedRows) && savedRows.length ? savedRows : [{}];
+    const sumHtml = buildTargetListSumHtml(ui, rows);
+
+    return `
+      <div class="item-block" data-target-block="${escHtml(t.target_id)}" data-ui-type="${escHtml(ui)}" data-config='${escHtml(JSON.stringify(cfg))}'>
+        <div class="item-head">
+          <div><div class="item-label">${escHtml(t.item_name)}</div>${noteHtml}</div>
+          ${sumHtml}
+        </div>
+        <div class="rows-list js-t-rows-list">
+          ${rows.map((r, idx) => renderTargetListRowHtml(fields, r, idx)).join('')}
+        </div>
+        <button type="button" class="btn btn-add js-t-add-row">＋ 目標行を追加</button>
+      </div>
+    `;
+  }
+
+  // 5. 単一数値・パーセント・テキスト
+  const rec = findSavedTarget(t.target_id, '');
+  if (ui === 'simple_text') {
+    return `
+      <div class="item-block" data-target-block="${escHtml(t.target_id)}" data-ui-type="simple_text">
+        <div class="item-head"><div><div class="item-label">${escHtml(t.item_name)}</div>${noteHtml}</div></div>
+        <textarea class="js-t-simple-text" placeholder="目標を記入">${escHtml(rec ? rec.memo : '')}</textarea>
+      </div>
+    `;
+  }
+  const val = rec && rec.total_number !== '' ? rec.total_number : '';
+  const step = ui === 'simple_percent' ? '0.1' : '1';
+  return `
+    <div class="item-block" data-target-block="${escHtml(t.target_id)}" data-ui-type="${escHtml(ui)}">
+      <div class="item-head"><div><div class="item-label">${escHtml(t.item_name)}</div>${noteHtml}</div></div>
+      <div class="input-with-unit" style="max-width:260px;">
+        <input type="number" step="${step}" inputmode="decimal" class="js-t-simple-num" value="${escHtml(val)}" placeholder="0" />
+        <span class="unit-tag">${escHtml(t.unit)}</span>
+      </div>
+    </div>
+  `;
+}
+
+function getTargetListFields(ui, cfg) {
+  if (ui === 'item_metric_list') {
+    return [
+      { key: 'name', label: cfg.nameLabel || '項目名', type: 'text', wide: true },
+      { key: 'val1', label: cfg.valLabel || '目標数', type: 'number' }
+    ];
+  }
+  if (ui === 'item_dual_metric_list') {
+    return [
+      { key: 'name', label: cfg.nameLabel || '項目名', type: 'text', wide: true },
+      { key: 'val1', label: cfg.val1Label || '点数', type: 'number' },
+      { key: 'val2', label: cfg.val2Label || '金額(円)', type: 'number' }
+    ];
+  }
+  const fieldKeys = Array.isArray(cfg.fields) ? cfg.fields : ['staff', 'who', 'what'];
+  return fieldKeys.map(k => ({
+    key: k,
+    label: TARGET_FIELD_LABELS[k] || k,
+    type: k === 'staff' ? 'staff' : (k === 'amount' ? 'number' : 'text'),
+    wide: k === 'what' || k === 'why' || k === 'how'
+  }));
+}
+
+function renderTargetListRowHtml(fields, rowData, idx) {
+  const html = fields.map(f => {
+    const val = rowData && rowData[f.key] !== undefined ? rowData[f.key] : '';
+    const wide = f.wide ? ' field-wide' : '';
+    if (f.type === 'staff') {
+      return `<div class="field-cell${wide}"><label>${escHtml(f.label)}</label><select class="js-t-row-field" data-field="${escHtml(f.key)}">${buildStaffOptionsHtml(state.store, val, true)}</select></div>`;
+    }
+    return `<div class="field-cell${wide}"><label>${escHtml(f.label)}</label><input type="${f.type === 'number' ? 'number' : 'text'}" class="js-t-row-field" data-field="${escHtml(f.key)}" value="${escHtml(val)}" /></div>`;
+  }).join('');
+  return `
+    <div class="detail-row-card js-t-detail-row">
+      <div class="detail-row-top">
+        <span class="row-idx-badge">目標 #${idx + 1}</span>
+        <button type="button" class="btn btn-danger-outline js-t-remove-row">削除</button>
+      </div>
+      <div class="detail-fields-grid">${html}</div>
+    </div>
+  `;
+}
+
+function buildTargetListSumHtml(ui, rows) {
+  const filled = rows.filter(r => Object.keys(r).some(k => k !== 'staff' && String(r[k] || '').trim() !== ''));
+  if (ui === 'item_metric_list') {
+    const s1 = filled.reduce((s, r) => s + (Number(r.val1) || 0), 0);
+    return `<div class="auto-sum-bar js-t-sum-bar"><span>合計：<span class="auto-sum-val">${fmtNum(s1)}</span></span></div>`;
+  }
+  if (ui === 'item_dual_metric_list') {
+    const s1 = filled.reduce((s, r) => s + (Number(r.val1) || 0), 0);
+    const s2 = filled.reduce((s, r) => s + (Number(r.val2) || 0), 0);
+    return `<div class="auto-sum-bar js-t-sum-bar"><span>点数合計：<strong>${fmtNum(s1)}</strong> ／ 金額合計：<span class="auto-sum-val">${fmtYen(s2)}</span></span></div>`;
+  }
+  if (ui === 'customer_amount' || ui === 'delivery_amount') {
+    const s1 = filled.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    return `<div class="auto-sum-bar js-t-sum-bar"><span>件数：${filled.length}件 ／ 累計金額：<span class="auto-sum-val">${fmtYen(s1)}</span></span></div>`;
+  }
+  return `<div class="auto-sum-bar js-t-sum-bar"><span>登録予定：<strong>${filled.length}</strong>件</span></div>`;
+}
+
+function bindTargetFormEvents(container) {
+  container.addEventListener('input', (e) => {
+    const t = e.target;
+    document.getElementById('targetSaveStatus').textContent = '未保存の変更があります';
+    const blk = t.closest('[data-target-block]');
+    if (!blk) return;
+    const ui = blk.dataset.uiType;
+
+    if (ui === 'staff_number') {
+      let sum = 0;
+      blk.querySelectorAll('.js-t-staff-num, .js-t-staff-other').forEach(inp => sum += Number(inp.value) || 0);
+      blk.querySelector('.js-t-staff-total').textContent = fmtNum(sum);
+    } else if (ui === 'narukatsu_area_target') {
+      let ws = 0, es = 0;
+      blk.querySelectorAll('.js-t-naru-w').forEach(inp => ws += Number(inp.value) || 0);
+      blk.querySelectorAll('.js-t-naru-e').forEach(inp => es += Number(inp.value) || 0);
+      blk.querySelector('.js-t-naru-w-sum').textContent = fmtNum(ws);
+      blk.querySelector('.js-t-naru-e-sum').textContent = fmtNum(es);
+      blk.querySelector('.js-t-naru-w-sum-foot').textContent = fmtNum(ws);
+      blk.querySelector('.js-t-naru-e-sum-foot').textContent = fmtNum(es);
+    } else if (ui === 'split_12' || ui === 'split_6') {
+      let sum = 0;
+      blk.querySelectorAll('.js-t-split-num').forEach(inp => sum += Number(inp.value) || 0);
+      blk.querySelector('.js-t-split-total').textContent = fmtNum(sum);
+    } else if (t.classList.contains('js-t-row-field')) {
+      refreshTargetListSum(blk);
+    }
+  });
+
+  container.addEventListener('click', (e) => {
+    const addBtn = e.target.closest('.js-t-add-row');
+    if (addBtn) {
+      const blk = addBtn.closest('[data-target-block]');
+      const cfg = parseJsonSafe(blk.dataset.config, {});
+      const fields = getTargetListFields(blk.dataset.uiType, cfg);
+      const listEl = blk.querySelector('.js-t-rows-list');
+      const idx = listEl.querySelectorAll('.js-t-detail-row').length;
+      listEl.insertAdjacentHTML('beforeend', renderTargetListRowHtml(fields, {}, idx));
+      refreshTargetListSum(blk);
+      return;
+    }
+    const delBtn = e.target.closest('.js-t-remove-row');
+    if (delBtn) {
+      const blk = delBtn.closest('[data-target-block]');
+      const listEl = blk.querySelector('.js-t-rows-list');
+      const card = delBtn.closest('.js-t-detail-row');
+      if (listEl.querySelectorAll('.js-t-detail-row').length > 1) {
+        card.remove();
+      } else {
+        card.querySelectorAll('input').forEach(inp => inp.value = '');
+      }
+      refreshTargetListSum(blk);
+      document.getElementById('targetSaveStatus').textContent = '未保存の変更があります';
+    }
+  });
+}
+
+function readTargetRowsFromBlk(blk) {
+  const rows = [];
+  blk.querySelectorAll('.js-t-detail-row').forEach(card => {
+    const obj = {};
+    card.querySelectorAll('.js-t-row-field').forEach(inp => obj[inp.dataset.field] = inp.value.trim());
+    rows.push(obj);
+  });
+  return rows;
+}
+
+function refreshTargetListSum(blk) {
+  blk.querySelectorAll('.js-t-detail-row').forEach((card, i) => {
+    const b = card.querySelector('.row-idx-badge');
+    if (b) b.textContent = `目標 #${i + 1}`;
+  });
+  const rows = readTargetRowsFromBlk(blk);
+  const oldBar = blk.querySelector('.js-t-sum-bar');
+  if (oldBar) oldBar.outerHTML = buildTargetListSumHtml(blk.dataset.uiType, rows);
+}
+
+async function handleSaveTargets() {
+  const container = document.getElementById('targetFormContainer');
+  const periodType = state.targetPeriod;
+  const periodKey = periodType === 'week' ? state.targetWeekKey : state.targetMonth;
+  const records = [];
+
+  container.querySelectorAll('[data-target-block]').forEach(blk => {
+    const targetId = blk.dataset.targetBlock;
+    const ui = blk.dataset.uiType;
+    const base = { period_type: periodType, period_key: periodKey, store: state.store, target_id: targetId };
+
+    if (ui === 'staff_number') {
+      let total = 0;
+      const staffMap = {};
+      blk.querySelectorAll('.js-t-staff-num').forEach(inp => {
+        const st = inp.dataset.staff;
+        const raw = inp.value.trim();
+        const num = raw === '' ? '' : Number(raw);
+        if (num !== '') total += num;
+        staffMap[st] = num;
+        records.push(Object.assign({}, base, { staff: st, total_number: num, total_number_2: '', detail_json: '', memo: '' }));
+      });
+      const otherRaw = blk.querySelector('.js-t-staff-other').value.trim();
+      const otherNum = otherRaw === '' ? '' : Number(otherRaw);
+      if (otherNum !== '') total += otherNum;
+      const hasAny = Object.values(staffMap).some(v => v !== '') || otherNum !== '';
+      records.push(Object.assign({}, base, {
+        staff: '',
+        total_number: hasAny ? total : '',
+        total_number_2: '',
+        detail_json: JSON.stringify({ staffs: staffMap, other: otherNum }),
+        memo: ''
+      }));
+      return;
+    }
+
+    if (ui === 'narukatsu_area_target') {
+      const areas = {};
+      let wSum = 0, eSum = 0, hasAny = false;
+      blk.querySelectorAll('.js-t-naru-w').forEach(inp => {
+        const a = inp.dataset.area;
+        const wRaw = inp.value.trim();
+        const eInp = blk.querySelector(`.js-t-naru-e[data-area="${a}"]`);
+        const eRaw = eInp ? eInp.value.trim() : '';
+        if (wRaw !== '' || eRaw !== '') hasAny = true;
+        const wn = Number(wRaw) || 0;
+        const en = Number(eRaw) || 0;
+        areas[a] = { weekday: wn, weekend: en };
+        wSum += wn;
+        eSum += en;
+      });
+      records.push(Object.assign({}, base, {
+        staff: '',
+        total_number: hasAny ? wSum : '',
+        total_number_2: hasAny ? eSum : '',
+        detail_json: hasAny ? JSON.stringify({ areas, weekdayTotal: wSum, weekendTotal: eSum }) : '',
+        memo: ''
+      }));
+      return;
+    }
+
+    if (ui === 'split_12' || ui === 'split_6') {
+      const map = {};
+      let sum = 0, hasAny = false;
+      blk.querySelectorAll('.js-t-split-num').forEach(inp => {
+        const raw = inp.value.trim();
+        if (raw !== '') hasAny = true;
+        const n = Number(raw) || 0;
+        map[inp.dataset.label] = n;
+        sum += n;
+      });
+      records.push(Object.assign({}, base, {
+        staff: '',
+        total_number: hasAny ? sum : '',
+        total_number_2: '',
+        detail_json: hasAny ? JSON.stringify(map) : '',
+        memo: ''
+      }));
+      return;
+    }
+
+    if (['item_metric_list', 'item_dual_metric_list', 'customer_amount', 'customer_plan', 'delivery_amount', 'daily_schedule'].includes(ui)) {
+      const filled = readTargetRowsFromBlk(blk).filter(r =>
+        Object.keys(r).some(k => k !== 'staff' && String(r[k] || '').trim() !== '')
+      );
+      let n1 = '', n2 = '';
+      if (filled.length) {
+        if (ui === 'item_metric_list') n1 = filled.reduce((s, r) => s + (Number(r.val1) || 0), 0);
+        if (ui === 'item_dual_metric_list') {
+          n1 = filled.reduce((s, r) => s + (Number(r.val1) || 0), 0);
+          n2 = filled.reduce((s, r) => s + (Number(r.val2) || 0), 0);
+        }
+        if (ui === 'customer_amount' || ui === 'delivery_amount') {
+          n1 = filled.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+        }
+      }
+      records.push(Object.assign({}, base, {
+        staff: '',
+        total_number: n1,
+        total_number_2: n2,
+        detail_json: filled.length ? JSON.stringify(filled) : '',
+        memo: ''
+      }));
+      return;
+    }
+
+    if (ui === 'simple_text') {
+      const memo = blk.querySelector('.js-t-simple-text').value.trim();
+      records.push(Object.assign({}, base, { staff: '', total_number: '', total_number_2: '', detail_json: '', memo }));
+      return;
+    }
+
+    const raw = blk.querySelector('.js-t-simple-num').value.trim();
+    records.push(Object.assign({}, base, {
+      staff: '',
+      total_number: raw === '' ? '' : Number(raw),
+      total_number_2: '',
+      detail_json: '',
+      memo: ''
+    }));
+  });
+
+  showLoading('目標を保存中...');
+  try {
+    const res = await apiCall('saveTargets', { records });
+    document.getElementById('targetSaveStatus').textContent = `保存完了（${res.updatedAt}）`;
+    showToast('目標を保存しました');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+/* =========================================================
+ * タブ3 & タブ4：週次集計・月次集計（目標を実績の上に配置）
+ * ========================================================= */
+async function loadWeekReportTab() {
+  renderDateControls('weekReportDateControls', 'week', state.weekReportKey, (val) => {
+    state.weekReportKey = val;
+    loadWeekReportTab();
+  });
+  document.getElementById('weekReportMetaBar').innerHTML = `
+    <span>対象期間：<strong>${escHtml(getWeekRangeLabel(state.weekReportKey))}</strong></span>
+    <span>ストア：<strong>${escHtml(state.weekReportStore)}</strong></span>
+  `;
+  await fetchAndRenderPeriodReport('week', state.weekReportStore, state.weekReportKey, 'weekReportContainer');
+}
+
+async function loadMonthReportTab() {
+  renderDateControls('monthReportDateControls', 'month', state.monthReportKey, (val) => {
+    state.monthReportKey = val;
+    loadMonthReportTab();
+  });
+  document.getElementById('monthReportMetaBar').innerHTML = `
+    <span>対象月：<strong>${escHtml(state.monthReportKey)}</strong></span>
+    <span>ストア：<strong>${escHtml(state.monthReportStore)}</strong></span>
+  `;
+  await fetchAndRenderPeriodReport('month', state.monthReportStore, state.monthReportKey, 'monthReportContainer');
+}
+
+async function fetchAndRenderPeriodReport(periodType, store, periodKey, containerId) {
+  showLoading('集計データを読み込み中...');
+  try {
+    const res = await apiCall('getPeriodReport', { store, period_type: periodType, period_key: periodKey });
+    renderPeriodReport(containerId, periodType, store, res.actuals || [], res.targets || []);
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function sumStoreItem(actuals, itemId) {
+  return actuals
+    .filter(r => r.item_id === itemId && !r.staff && r.num_value !== '')
+    .reduce((s, r) => s + (Number(r.num_value) || 0), 0);
+}
+
+function getLastStoreItem(actuals, itemId) {
+  const rows = actuals
+    .filter(r => r.item_id === itemId && !r.staff && r.num_value !== '')
+    .sort((a, b) => String(a.target_date).localeCompare(String(b.target_date)));
+  return rows.length ? Number(rows[rows.length - 1].num_value) : null;
+}
+
+function calcNarukatsuStats(actuals, store) {
+  const areas = getNarukatsuAreas(store);
+  const logs = actuals
+    .filter(r => r.item_id === 'narukatsu_count' && !r.staff && r.num_value !== '')
+    .sort((a, b) => String(a.target_date).localeCompare(String(b.target_date)));
+
+  const weekdayTotals = [];
+  const weekendTotals = [];
+  const areaWeekday = {};
+  const areaWeekend = {};
+  areas.forEach(a => { areaWeekday[a] = []; areaWeekend[a] = []; });
+
+  const dailyRows = logs.map(r => {
+    const det = parseJsonSafe(r.detail_value, {});
+    const dayKind = det.dayKind || getDayKind(r.target_date);
+    const total = Number(r.num_value) || 0;
+    const areaVals = det.areas || {};
+    if (dayKind === 'weekday') {
+      weekdayTotals.push(total);
+      areas.forEach(a => areaWeekday[a].push(Number(areaVals[a]) || 0));
+    } else if (dayKind === 'weekend') {
+      weekendTotals.push(total);
+      areas.forEach(a => areaWeekend[a].push(Number(areaVals[a]) || 0));
+    }
+    return { date: r.target_date, dayKind, total, areas: areaVals };
+  });
+
+  const avg = arr => arr.length ? (arr.reduce((s, v) => s + v, 0) / arr.length) : null;
+  const areaStats = areas.map(a => ({
+    area: a,
+    weekdayAvg: avg(areaWeekday[a]),
+    weekendAvg: avg(areaWeekend[a]),
+    totalSum: [...areaWeekday[a], ...areaWeekend[a]].reduce((s, v) => s + v, 0)
+  }));
+
+  return {
+    areas,
+    weekdayAvg: avg(weekdayTotals),
+    weekendAvg: avg(weekendTotals),
+    weekdayDays: weekdayTotals.length,
+    weekendDays: weekendTotals.length,
+    areaStats,
+    dailyRows
+  };
+}
+
+function pctBarHtml(actual, target) {
+  if (!target || Number(target) <= 0) return '';
+  const pct = Math.round((Number(actual) / Number(target)) * 100);
+  const cls = pct >= 100 ? 'over' : (pct < 70 ? 'low' : '');
+  const w = Math.min(100, Math.max(0, pct));
+  return `
+    <div class="kpi-card-sub">達成率：<strong>${pct}%</strong></div>
+    <div class="progress-track"><div class="progress-fill ${cls}" style="width:${w}%"></div></div>
+  `;
+}
+
+function renderPeriodReport(containerId, periodType, store, actuals, targets) {
+  const el = document.getElementById(containerId);
+  const isWeb = store === '🟪ウェブ';
+
+  const findT = (tid, st = '') => targets.find(t => t.target_id === tid && String(t.staff || '') === String(st || '')) || null;
+
+  // トップKPIサマリー
+  const salesAct = sumStoreItem(actuals, 'sales_total');
+  const salesT = findT('t_sales_total');
+  const callAct = sumStoreItem(actuals, 'call_count');
+  const callT = findT('t_call_count');
+  const monoKAct = sumStoreItem(actuals, 'mono_kobetsu_amount');
+  const monoKT = findT('t_mono_kobetsu');
+  const delivAct = sumStoreItem(actuals, 'delivery_amount');
+  const delivT = findT('t_delivery');
+  const orderAct = sumStoreItem(actuals, 'acc_order_amount');
+  const orderT = findT('t_acc_order');
+  const naru = calcNarukatsuStats(actuals, store);
+  const naruT = findT('t_narukatsu');
+
+  const kpiCards = [
+    `
+      <div class="kpi-card">
+        <div class="kpi-card-label">売上合計</div>
+        <div class="kpi-card-target">目標：${salesT && salesT.total_number !== '' ? fmtYen(salesT.total_number) : '未設定'}</div>
+        <div class="kpi-card-val">${fmtYen(salesAct)}</div>
+        ${pctBarHtml(salesAct, salesT && salesT.total_number)}
+      </div>
+    `
+  ];
+
+  if (!isWeb) {
+    kpiCards.push(
+      `
+        <div class="kpi-card">
+          <div class="kpi-card-label">行コール実施人数</div>
+          <div class="kpi-card-target">目標：${callT && callT.total_number !== '' ? fmtNum(callT.total_number) + '人' : '未設定'}</div>
+          <div class="kpi-card-val">${fmtNum(callAct)}人</div>
+          ${pctBarHtml(callAct, callT && callT.total_number)}
+        </div>
+      `,
+      `
+        <div class="kpi-card">
+          <div class="kpi-card-label">個別モノレコ金額</div>
+          <div class="kpi-card-target">目標：${monoKT && monoKT.total_number !== '' ? fmtYen(monoKT.total_number) : '未設定'}</div>
+          <div class="kpi-card-val">${fmtYen(monoKAct)}</div>
+          ${pctBarHtml(monoKAct, monoKT && monoKT.total_number)}
+        </div>
+      `,
+      `
+        <div class="kpi-card">
+          <div class="kpi-card-label">成る活 平日 / 土日平均</div>
+          <div class="kpi-card-target">目標：平 ${naruT && naruT.total_number !== '' ? naruT.total_number + '人' : '-'} ／ 土日 ${naruT && naruT.total_number_2 !== '' ? naruT.total_number_2 + '人' : '-'}</div>
+          <div class="kpi-card-val">${naru.weekdayAvg !== null ? naru.weekdayAvg.toFixed(1) : '-'} / ${naru.weekendAvg !== null ? naru.weekendAvg.toFixed(1) : '-'}人</div>
+          <div class="kpi-card-sub">記録日数：平${naru.weekdayDays}日・土日${naru.weekendDays}日</div>
+        </div>
+      `,
+      `
+        <div class="kpi-card">
+          <div class="kpi-card-label">納車納品金額</div>
+          <div class="kpi-card-target">目標：${delivT && delivT.total_number !== '' ? fmtYen(delivT.total_number) : '未設定'}</div>
+          <div class="kpi-card-val">${fmtYen(delivAct)}</div>
+          ${pctBarHtml(delivAct, delivT && delivT.total_number)}
+        </div>
+      `,
+      `
+        <div class="kpi-card">
+          <div class="kpi-card-label">発注金額合計</div>
+          <div class="kpi-card-target">目安：${orderT && orderT.total_number !== '' ? fmtYen(orderT.total_number) : '未設定'}</div>
+          <div class="kpi-card-val">${fmtYen(orderAct)}</div>
+          ${pctBarHtml(orderAct, orderT && orderT.total_number)}
+        </div>
+      `
+    );
+  }
+
+  // 詳細カテゴリーカード
+  const visibleItems = state.items.filter(it => {
+    if (isWeb && !it.web_target) return false;
+    if (it.input_type === 'auto_sum') return false;
+    return periodType === 'week' ? !!it.show_week : !!it.show_month;
+  });
+
+  const groups = [];
+  const gMap = {};
+  visibleItems.forEach(it => {
+    if (!gMap[it.category]) {
+      gMap[it.category] = { category: it.category, items: [] };
+      groups.push(gMap[it.category]);
+    }
+    gMap[it.category].items.push(it);
+  });
+
+  const cardsHtml = groups.map(g => {
+    // 目標ボックスを上に配置
+    const tDefs = state.targets.filter(t => t.category === g.category && (!isWeb || t.web_target));
+    const tLines = [];
+    tDefs.forEach(td => {
+      const tr = findT(td.target_id, '');
+      if (!tr) return;
+      if (td.ui_type === 'narukatsu_area_target') {
+        tLines.push(`<strong>${escHtml(td.item_name)}</strong>：平日合計 ${fmtNum(tr.total_number)}人 ／ 土日合計 ${fmtNum(tr.total_number_2)}人`);
+      } else if (td.ui_type === 'item_dual_metric_list') {
+        tLines.push(`<strong>${escHtml(td.item_name)}</strong>：${fmtNum(tr.total_number)}点 ／ ${fmtYen(tr.total_number_2)}`);
+      } else if (tr.total_number !== '') {
+        tLines.push(`<strong>${escHtml(td.item_name)}</strong>：${fmtNum(tr.total_number)}${escHtml(td.unit)}`);
+      } else if (tr.memo) {
+        tLines.push(`<strong>${escHtml(td.item_name)}</strong>：${escHtml(tr.memo)}`);
+      }
+    });
+    const tBox = tLines.length ? `
+      <div class="target-above-box">
+        <div class="target-above-title">${periodType === 'week' ? '週次目標' : '月次目標'}（${escHtml(g.category)}）</div>
+        <div class="target-above-body">${tLines.map(l => `<div>${l}</div>`).join('')}</div>
+      </div>
+    ` : '';
+
+    const bodyHtml = g.items.map(it => renderReportItem(it, store, actuals, targets, periodType)).join('');
+    return `
+      <article class="cat-card">
+        <header class="cat-header"><h2 class="cat-title">${escHtml(g.category)}</h2></header>
+        <div class="cat-body">
+          ${tBox}
+          ${bodyHtml}
+        </div>
+      </article>
     `;
   }).join('');
 
-  attachAccordionEvents(area);
-  items.forEach(m => renderTargetWidget(m));
+  el.innerHTML = `<div class="kpi-grid">${kpiCards.join('')}</div>${cardsHtml}`;
 }
 
-function renderTargetWidget(m) {
-  const container = document.getElementById('twidget-' + m.target_id);
-  if (!container) return;
-  const d = state.entry.draft[m.target_id] || {};
-  const id = m.target_id;
-  const area = document.getElementById('entryFormArea');
-  const onChange = () => updateCatBadges(area, getVisibleTargetItems(), isTargetFilled);
+function renderReportItem(it, store, actuals, targets, periodType) {
+  const type = it.input_type;
 
-  // 売上目標（ストア＋所属スタッフ別）
-  if (m.target_id === 't_sales_total') {
-    container.innerHTML = renderSalesStoreStaffHtml(id, d.sales || { store: '', staff: {} }, state.user.store);
-    const sInp = container.querySelector('.sales-store-input');
-    if (sInp) {
-      sInp.addEventListener('input', () => { d.sales.store = sInp.value; onChange(); });
-    }
-    container.querySelectorAll('.sales-staff-input').forEach(inp => {
-      inp.addEventListener('input', () => {
-        d.sales.staff[inp.dataset.staff] = inp.value;
-        updateSalesRefBar(id, d.sales.staff, state.user.store);
-        onChange();
-      });
-    });
-    return;
-  }
+  // スタッフ別数値集計（売上・行コール実施人数）
+  if (type === 'staff_number') {
+    const staffs = getStoreStaffs(store);
+    const totalAct = sumStoreItem(actuals, it.item_id);
+    const tid = it.item_id === 'sales_total' ? 't_sales_total' : (it.item_id === 'call_count' ? 't_call_count' : '');
+    const tStore = targets.find(t => t.target_id === tid && !t.staff);
 
-  if (m.ui_type === 'simple_number' || m.ui_type === 'simple_percent') {
-    const step = m.ui_type === 'simple_percent' ? '0.1' : '1';
-    const mode = m.ui_type === 'simple_percent' ? 'decimal' : 'numeric';
-    container.innerHTML = `
-      <div class="num-input-wrap">
-        <input type="number" step="${step}" inputmode="${mode}" class="input-field" value="${escHtml(d.num)}" placeholder="目標値を入力" />
-        <span class="unit-label">${escHtml(m.unit || '')}</span>
-      </div>`;
-    container.querySelector('input').addEventListener('input', e => { d.num = e.target.value; onChange(); });
-    return;
-  }
+    const rows = staffs.map(st => {
+      const sAct = actuals
+        .filter(r => r.item_id === it.item_id && r.staff === st && r.num_value !== '')
+        .reduce((s, r) => s + (Number(r.num_value) || 0), 0);
+      const tSt = targets.find(t => t.target_id === tid && t.staff === st);
+      const tVal = tSt && tSt.total_number !== '' ? Number(tSt.total_number) : null;
+      const rate = tVal && tVal > 0 ? `${Math.round((sAct / tVal) * 100)}%` : '-';
+      return `<tr><td>${escHtml(st)}</td><td class="num">${tVal !== null ? fmtNum(tVal) + it.unit : '-'}</td><td class="num"><strong>${fmtNum(sAct)}${escHtml(it.unit)}</strong></td><td class="num">${rate}</td></tr>`;
+    }).join('');
 
-  if (m.ui_type === 'simple_text') {
-    container.innerHTML = `<textarea class="input-field" placeholder="目標の実施内容を記入">${escHtml(d.text || '')}</textarea>`;
-    container.querySelector('textarea').addEventListener('input', e => { d.text = e.target.value; onChange(); });
-    return;
-  }
+    const totT = tStore && tStore.total_number !== '' ? Number(tStore.total_number) : null;
+    const totRate = totT && totT > 0 ? `${Math.round((totalAct / totT) * 100)}%` : '-';
 
-  if (m.ui_type === 'narukatsu_target') {
-    container.innerHTML = `
-      <div class="split-grid">
-        <div class="split-cell">
-          <label>平日目標（火・水・木平均）</label>
-          <input type="number" step="0.1" inputmode="decimal" class="input-field" data-k="weekday" value="${escHtml(d.weekday)}" placeholder="人" />
+    return `
+      <div class="item-block">
+        <div class="item-head"><div class="item-label">${escHtml(it.item_name)}（ストア・スタッフ別）</div></div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>担当</th><th class="num">目標</th><th class="num">実績</th><th class="num">達成率</th></tr></thead>
+            <tbody>
+              ${rows}
+              <tr class="total-row">
+                <td>ストア合計</td>
+                <td class="num">${totT !== null ? fmtNum(totT) + it.unit : '-'}</td>
+                <td class="num">${fmtNum(totalAct)}${escHtml(it.unit)}</td>
+                <td class="num">${totRate}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-        <div class="split-cell">
-          <label>土日目標（土・日平均）</label>
-          <input type="number" step="0.1" inputmode="decimal" class="input-field" data-k="weekend" value="${escHtml(d.weekend)}" placeholder="人" />
-        </div>
-      </div>`;
-    container.querySelectorAll('input').forEach(inp => {
-      inp.addEventListener('input', () => { d[inp.dataset.k] = inp.value; onChange(); });
-    });
-    return;
-  }
-
-  if (m.ui_type === 'split_12' || m.ui_type === 'split_6') {
-    container.innerHTML = m.ui_type === 'split_12'
-      ? renderSplit12Html(id, d.split || {}, '人')
-      : renderSplit6Html(id, d.split || {}, '円');
-    container.querySelectorAll('.split-input').forEach(inp => {
-      inp.addEventListener('input', () => {
-        d.split[inp.dataset.seg] = inp.value;
-        updateSplitSumBar(id, d.split);
-        onChange();
-      });
-    });
-    return;
-  }
-
-  if (m.ui_type === 'item_metric_list') {
-    const rows = d.rows || [];
-    const total = rows.reduce((a, r) => a + (Number(r.val) || 0), 0);
-    container.innerHTML = `
-      ${rows.map((r, i) => `
-        <div class="dyn-row-card">
-          <button type="button" class="btn-del-row" data-del="${i}">削除</button>
-          <div class="dyn-row-grid two-col">
-            <div>
-              <span class="dyn-mini-label">${escHtml(m.config.nameLabel || '項目名')}</span>
-              <input type="text" class="input-field" data-idx="${i}" data-f="name" value="${escHtml(r.name || '')}" />
-            </div>
-            <div>
-              <span class="dyn-mini-label">${escHtml(m.config.valLabel || '数値')}</span>
-              <input type="number" inputmode="numeric" class="input-field" data-idx="${i}" data-f="val" value="${escHtml(r.val ?? '')}" />
-            </div>
-          </div>
-        </div>
-      `).join('')}
-      <button type="button" class="btn-add-row">＋ 項目を追加</button>
-      <div class="auto-sum-bar"><span>合計: ${total.toLocaleString()}${escHtml(m.unit || '')}</span></div>
-    `;
-    container.querySelector('.btn-add-row').addEventListener('click', () => {
-      rows.push({ name: '', val: '' }); renderTargetWidget(m); onChange();
-    });
-    container.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
-      rows.splice(Number(b.dataset.del), 1); renderTargetWidget(m); onChange();
-    }));
-    container.querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => {
-      rows[Number(inp.dataset.idx)][inp.dataset.f] = inp.value;
-      const t = rows.reduce((a, r) => a + (Number(r.val) || 0), 0);
-      container.querySelector('.auto-sum-bar').innerHTML = `<span>合計: ${t.toLocaleString()}${escHtml(m.unit || '')}</span>`;
-      onChange();
-    }));
-    return;
-  }
-
-  if (m.ui_type === 'item_dual_metric_list') {
-    const rows = d.rows || [];
-    const sum1 = rows.reduce((a, r) => a + (Number(r.val1) || 0), 0);
-    const sum2 = rows.reduce((a, r) => a + (Number(r.val2) || 0), 0);
-    container.innerHTML = `
-      ${rows.map((r, i) => `
-        <div class="dyn-row-card">
-          <button type="button" class="btn-del-row" data-del="${i}">削除</button>
-          <div class="dyn-row-grid">
-            <div>
-              <span class="dyn-mini-label">${escHtml(m.config.nameLabel || '名称')}</span>
-              <input type="text" class="input-field" data-idx="${i}" data-f="name" value="${escHtml(r.name || '')}" />
-            </div>
-          </div>
-          <div class="dyn-row-grid two-col" style="margin-top:6px;">
-            <div>
-              <span class="dyn-mini-label">${escHtml(m.config.val1Label || '点数')}</span>
-              <input type="number" inputmode="numeric" class="input-field" data-idx="${i}" data-f="val1" value="${escHtml(r.val1 ?? '')}" />
-            </div>
-            <div>
-              <span class="dyn-mini-label">${escHtml(m.config.val2Label || '金額(円)')}</span>
-              <input type="number" inputmode="numeric" class="input-field" data-idx="${i}" data-f="val2" value="${escHtml(r.val2 ?? '')}" />
-            </div>
-          </div>
-        </div>
-      `).join('')}
-      <button type="button" class="btn-add-row">＋ 追加する</button>
-      <div class="auto-sum-bar">
-        <span>合計点数: ${sum1.toLocaleString()}点</span>
-        <span>合計金額: ¥${sum2.toLocaleString()}</span>
       </div>
     `;
-    container.querySelector('.btn-add-row').addEventListener('click', () => {
-      rows.push({ name: '', val1: '', val2: '' }); renderTargetWidget(m); onChange();
-    });
-    container.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
-      rows.splice(Number(b.dataset.del), 1); renderTargetWidget(m); onChange();
-    }));
-    container.querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => {
-      rows[Number(inp.dataset.idx)][inp.dataset.f] = inp.value;
-      const s1 = rows.reduce((a, r) => a + (Number(r.val1) || 0), 0);
-      const s2 = rows.reduce((a, r) => a + (Number(r.val2) || 0), 0);
-      container.querySelector('.auto-sum-bar').innerHTML = `<span>合計点数: ${s1.toLocaleString()}点</span><span>合計金額: ¥${s2.toLocaleString()}</span>`;
-      onChange();
-    }));
-    return;
   }
 
-  if (m.ui_type === 'delivery_amount') {
-    const rows = d.rows || [];
-    const total = rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
-    container.innerHTML = `
-      ${rows.map((r, i) => `
-        <div class="dyn-row-card">
-          <button type="button" class="btn-del-row" data-del="${i}">削除</button>
-          <div class="dyn-row-grid two-col">
-            <div>
-              <span class="dyn-mini-label">誰に（お客様名）</span>
-              <input type="text" class="input-field" data-idx="${i}" data-f="who" value="${escHtml(r.who || '')}" />
-            </div>
-            <div>
-              <span class="dyn-mini-label">納品金額(円)</span>
-              <input type="number" inputmode="numeric" class="input-field" data-idx="${i}" data-f="amount" value="${escHtml(r.amount ?? '')}" />
-            </div>
-          </div>
-          <div style="margin-top:6px;">
-            <span class="dyn-mini-label">何を</span>
-            <input type="text" class="input-field" data-idx="${i}" data-f="what" value="${escHtml(r.what || '')}" />
-          </div>
-        </div>
-      `).join('')}
-      <button type="button" class="btn-add-row">＋ 納車納品を追加（「誰に」ごと）</button>
-      <div class="auto-sum-bar"><span>累計納品金額（自動算出）: ¥${total.toLocaleString()}</span></div>
-    `;
-    container.querySelector('.btn-add-row').addEventListener('click', () => {
-      rows.push({ who: '', what: '', amount: '' }); renderTargetWidget(m); onChange();
-    });
-    container.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
-      rows.splice(Number(b.dataset.del), 1); renderTargetWidget(m); onChange();
-    }));
-    container.querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => {
-      rows[Number(inp.dataset.idx)][inp.dataset.f] = inp.value;
-      const t = rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
-      container.querySelector('.auto-sum-bar').innerHTML = `<span>累計納品金額（自動算出）: ¥${t.toLocaleString()}</span>`;
-      onChange();
-    }));
-    return;
-  }
+  // 成る活 エリア別集計
+  if (type === 'narukatsu_area') {
+    const naru = calcNarukatsuStats(actuals, store);
+    const tRec = targets.find(t => t.target_id === 't_narukatsu' && !t.staff);
+    const tDet = parseJsonSafe(tRec && tRec.detail_json, {});
+    const tAreas = tDet.areas || {};
 
-  if ((m.ui_type === 'customer_amount' || m.ui_type === 'customer_plan') && state.entry.periodType === 'month') {
-    const fields = m.config.monthFields || ['staff', 'who', 'what', 'why'];
-    const hasAmt = m.ui_type === 'customer_amount';
-    const rows = d.rows || [];
-    const total = hasAmt ? rows.reduce((a, r) => a + (Number(r.amount) || 0), 0) : 0;
-
-    container.innerHTML = `
-      ${rows.map((r, i) => renderDynamicEntryCardHtml(r, i, fields)).join('')}
-      <button type="button" class="btn-add-row">＋ 対象者を追加（「誰に」ごと）</button>
-      ${hasAmt ? `<div class="auto-sum-bar"><span>月累計金額（自動算出）: ¥${total.toLocaleString()}</span></div>` : ''}
-    `;
-    container.querySelector('.btn-add-row').addEventListener('click', () => {
-      rows.push({ staff: state.user.staff }); renderTargetWidget(m); onChange();
-    });
-    container.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
-      rows.splice(Number(b.dataset.del), 1); renderTargetWidget(m); onChange();
-    }));
-    container.querySelectorAll('input, select').forEach(inp => inp.addEventListener('input', () => {
-      rows[Number(inp.dataset.idx)][inp.dataset.f] = inp.value;
-      if (hasAmt) {
-        const t = rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
-        container.querySelector('.auto-sum-bar').innerHTML = `<span>月累計金額（自動算出）: ¥${t.toLocaleString()}</span>`;
-      }
-      onChange();
-    }));
-    return;
-  }
-
-  const weekDates = getWeekDates(state.entry.periodKey);
-  const activeYmd = state.entry.activeDays[id] || weekDates[0].ymd;
-  const daysObj = d.days || {};
-  const list = daysObj[activeYmd] || [];
-  const fields = (m.ui_type === 'daily_schedule')
-    ? (m.config.fields || ['what'])
-    : (m.config.weekFields || ['time', 'staff', 'who', 'what', 'why', 'how']);
-  const hasAmt = m.ui_type === 'customer_amount';
-
-  const calcWeekTotal = () => {
-    let sum = 0;
-    Object.values(daysObj).forEach(arr => (arr || []).forEach(r => sum += (Number(r.amount) || 0)));
-    return sum;
-  };
-
-  container.innerHTML = `
-    <div class="day-pills">
-      ${weekDates.map(wd => {
-        const cnt = (daysObj[wd.ymd] || []).length;
-        return `
-          <button type="button" class="day-pill ${wd.isHoliday ? 'holiday' : ''} ${wd.ymd === activeYmd ? 'active' : ''}" data-day="${wd.ymd}">
-            ${wd.md}<br>(${wd.dowLabel})${wd.isHoliday ? '休' : ''}
-            <span class="cnt-dot">${cnt > 0 ? cnt + '件' : '・'}</span>
-          </button>`;
-      }).join('')}
-    </div>
-    ${list.map((r, i) => renderDynamicEntryCardHtml(r, i, fields)).join('')}
-    <button type="button" class="btn-add-row">＋ ${activeYmd.slice(5).replace('-', '/')} の予定を追加</button>
-    ${hasAmt ? `<div class="auto-sum-bar"><span>週累計金額（自動算出）: ¥${calcWeekTotal().toLocaleString()}</span></div>` : ''}
-  `;
-
-  container.querySelectorAll('.day-pill').forEach(b => b.addEventListener('click', () => {
-    state.entry.activeDays[id] = b.dataset.day;
-    renderTargetWidget(m);
-  }));
-  container.querySelector('.btn-add-row').addEventListener('click', () => {
-    if (!daysObj[activeYmd]) daysObj[activeYmd] = [];
-    daysObj[activeYmd].push({ staff: state.user.staff });
-    renderTargetWidget(m);
-    onChange();
-  });
-  container.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
-    daysObj[activeYmd].splice(Number(b.dataset.del), 1);
-    renderTargetWidget(m);
-    onChange();
-  }));
-  container.querySelectorAll('input, select').forEach(inp => inp.addEventListener('input', () => {
-    daysObj[activeYmd][Number(inp.dataset.idx)][inp.dataset.f] = inp.value;
-    if (hasAmt) {
-      container.querySelector('.auto-sum-bar').innerHTML = `<span>週累計金額（自動算出）: ¥${calcWeekTotal().toLocaleString()}</span>`;
-    }
-    onChange();
-  }));
-}
-
-function renderDynamicEntryCardHtml(row, idx, fields) {
-  const staffOpts = state.master.staffList.map(s =>
-    `<option value="${escHtml(s)}" ${row.staff === s ? 'selected' : ''}>${escHtml(s)}</option>`
-  ).join('');
-  return `
-    <div class="dyn-row-card">
-      <button type="button" class="btn-del-row" data-del="${idx}">削除</button>
-      <div class="dyn-row-grid two-col">
-        ${fields.map(f => {
-          const lbl = FIELD_LABELS[f] || f;
-          if (f === 'staff') {
-            return `<div><span class="dyn-mini-label">${lbl}</span>
-              <select class="input-field" data-idx="${idx}" data-f="staff"><option value="">選択</option>${staffOpts}</select></div>`;
-          }
-          if (f === 'time') {
-            return `<div><span class="dyn-mini-label">${lbl}</span>
-              <input type="time" class="input-field" data-idx="${idx}" data-f="time" value="${escHtml(row.time || '')}" /></div>`;
-          }
-          if (f === 'amount') {
-            return `<div><span class="dyn-mini-label">${lbl}</span>
-              <input type="number" inputmode="numeric" class="input-field" data-idx="${idx}" data-f="amount" value="${escHtml(row.amount ?? '')}" placeholder="0" /></div>`;
-          }
-          return `<div><span class="dyn-mini-label">${lbl}</span>
-            <input type="text" class="input-field" data-idx="${idx}" data-f="${f}" value="${escHtml(row[f] || '')}" /></div>`;
-        }).join('')}
-      </div>
-    </div>
-  `;
-}
-
-// ==============================================================================
-// 保存処理
-// ==============================================================================
-async function saveCurrentEntry() {
-  const { mode, periodType, periodKey, draft } = state.entry;
-  showLoading('スプレッドシートへ保存中...');
-  try {
-    if (mode === 'actual') {
-      const items = getVisibleActualItems().map(m => {
-        const d = draft[m.item_id] || {};
-        if (m.item_id === 'sales_total' && d.sales) {
-          const storeVal = d.sales.store ?? '';
-          const staffObj = d.sales.staff || {};
-          const hasAny = (storeVal !== '') || Object.values(staffObj).some(v => v !== '' && v !== undefined && v !== null);
-          return {
-            item_id: m.item_id,
-            num_value: storeVal,
-            detail_value: hasAny ? JSON.stringify({ store: storeVal, staff: staffObj }) : ''
-          };
-        }
-        if (m.input_type === 'split_12' || m.input_type === 'split_6') {
-          const total = Object.values(d.split || {}).reduce((a, v) => a + (Number(v) || 0), 0);
-          const hasAny = Object.values(d.split || {}).some(v => v !== '' && v !== undefined);
-          return { item_id: m.item_id, num_value: hasAny ? total : '', detail_value: hasAny ? JSON.stringify(d.split) : '' };
-        }
-        if (m.input_type === 'number' || m.input_type === 'percent' || m.input_type === 'narukatsu') {
-          return { item_id: m.item_id, num_value: d.num ?? '', detail_value: '' };
-        }
-        return { item_id: m.item_id, num_value: '', detail_value: d.text || '' };
-      });
-      const res = await apiCall({
-        action: 'saveActuals', periodType, periodKey,
-        store: state.user.store, staff: state.user.staff, items
-      });
-      showToast(`実績を保存しました（${res.savedCount}項目）`, 'success');
-    } else {
-      const items = getVisibleTargetItems().map(m => {
-        const d = draft[m.target_id] || {};
-        let n1 = '', n2 = '', detail_json = '', memo = '';
-        if (m.target_id === 't_sales_total' && d.sales) {
-          const storeVal = d.sales.store ?? '';
-          const staffObj = d.sales.staff || {};
-          const hasAny = (storeVal !== '') || Object.values(staffObj).some(v => v !== '' && v !== undefined && v !== null);
-          n1 = storeVal;
-          detail_json = hasAny ? JSON.stringify({ store: storeVal, staff: staffObj }) : '';
-        } else if (m.ui_type === 'simple_number' || m.ui_type === 'simple_percent') {
-          n1 = d.num ?? '';
-        } else if (m.ui_type === 'simple_text') {
-          memo = d.text || '';
-        } else if (m.ui_type === 'narukatsu_target') {
-          if (d.weekday !== '' || d.weekend !== '') {
-            detail_json = JSON.stringify({ weekday: d.weekday, weekend: d.weekend });
-          }
-        } else if (m.ui_type === 'split_12' || m.ui_type === 'split_6') {
-          const hasAny = Object.values(d.split || {}).some(v => v !== '' && v !== undefined);
-          if (hasAny) {
-            n1 = Object.values(d.split).reduce((a, v) => a + (Number(v) || 0), 0);
-            detail_json = JSON.stringify(d.split);
-          }
-        } else if (m.ui_type === 'item_metric_list') {
-          if ((d.rows || []).length) {
-            n1 = d.rows.reduce((a, r) => a + (Number(r.val) || 0), 0);
-            detail_json = JSON.stringify({ rows: d.rows });
-          }
-        } else if (m.ui_type === 'item_dual_metric_list') {
-          if ((d.rows || []).length) {
-            n1 = d.rows.reduce((a, r) => a + (Number(r.val1) || 0), 0);
-            n2 = d.rows.reduce((a, r) => a + (Number(r.val2) || 0), 0);
-            detail_json = JSON.stringify({ rows: d.rows });
-          }
-        } else if (m.ui_type === 'delivery_amount') {
-          if ((d.rows || []).length) {
-            n1 = d.rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
-            detail_json = JSON.stringify({ rows: d.rows });
-          }
-        } else if (m.ui_type === 'daily_schedule') {
-          const hasAny = Object.values(d.days || {}).some(a => a && a.length);
-          if (hasAny) detail_json = JSON.stringify({ days: d.days });
-        } else if (m.ui_type === 'customer_amount' || m.ui_type === 'customer_plan') {
-          if (periodType === 'week') {
-            const hasAny = Object.values(d.days || {}).some(a => a && a.length);
-            if (hasAny) {
-              if (m.ui_type === 'customer_amount') {
-                let s = 0;
-                Object.values(d.days).forEach(arr => (arr || []).forEach(r => s += (Number(r.amount) || 0)));
-                n1 = s;
-              }
-              detail_json = JSON.stringify({ days: d.days });
-            }
-          } else {
-            if ((d.rows || []).length) {
-              if (m.ui_type === 'customer_amount') {
-                n1 = d.rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
-              }
-              detail_json = JSON.stringify({ rows: d.rows });
-            }
-          }
-        }
-        return { target_id: m.target_id, total_number: n1, total_number_2: n2, detail_json, memo };
-      });
-      const res = await apiCall({
-        action: 'saveTargets', periodType, periodKey,
-        store: state.user.store, staff: state.user.staff, items
-      });
-      showToast(`目標を保存しました（${res.savedCount}項目）`, 'success');
-    }
-  } catch (err) {
-    showToast(err.message, 'error');
-  } finally {
-    hideLoading();
-  }
-}
-
-// ==============================================================================
-// タブ2：ストア別集計（日・週・月）
-// ==============================================================================
-async function loadSummaryData() {
-  const { periodType, periodKey, viewStore } = state.summary;
-  document.querySelectorAll('[data-sum-period]').forEach(b => b.classList.toggle('active', b.dataset.sumPeriod === periodType));
-
-  const storeBar = document.getElementById('summaryStoreBar');
-  const accessNotice = document.getElementById('sumAccessNotice');
-  if (periodType === 'day') {
-    storeBar.classList.add('hidden');
-    accessNotice.textContent = `日集計はログイン本人（${state.user.store} / ${state.user.staff}）のデータのみ表示されます。`;
-    accessNotice.classList.remove('hidden');
-  } else {
-    storeBar.classList.remove('hidden');
-    accessNotice.classList.add('hidden');
-    storeBar.innerHTML = state.master.summaryStores.map(st =>
-      `<button type="button" class="store-pill ${st === viewStore ? 'active' : ''}" data-vs="${escHtml(st)}">${escHtml(st)}</button>`
-    ).join('');
-    storeBar.querySelectorAll('.store-pill').forEach(b => b.addEventListener('click', () => {
-      state.summary.viewStore = b.dataset.vs;
-      loadSummaryData();
-    }));
-  }
-
-  const disp = formatPeriodDisplay(periodType, periodKey);
-  document.getElementById('sumPeriodLabel').textContent = disp.main;
-  document.getElementById('sumPeriodSub').textContent = `${viewStore} の${periodType === 'day' ? '日次' : periodType === 'week' ? '週次' : '月次'}集計`;
-
-  showLoading('集計データを取得中...');
-  try {
-    const data = await apiCall({
-      action: 'getSummary',
-      periodType, periodKey,
-      loginStore: state.user.store,
-      loginStaff: state.user.staff,
-      viewStore
-    });
-    renderSummaryContent(data);
-  } catch (err) {
-    showToast(err.message, 'error');
-  } finally {
-    hideLoading();
-  }
-}
-
-function renderSummaryContent(data) {
-  const wrap = document.getElementById('summaryContent');
-  if (!data.items || data.items.length === 0) {
-    wrap.innerHTML = `<div class="notice-card">表示する集計項目がありません。</div>`;
-    return;
-  }
-
-  const groups = groupByCategory(data.items);
-  wrap.innerHTML = groups.map(g => `
-    <div class="cat-card open">
-      <button type="button" class="cat-header"><span>${escHtml(g.cat)}</span><span class="cat-badge">${g.items.length}項目</span></button>
-      <div class="cat-body">
-        ${g.items.map(it => renderSummaryItemHtml(it, data.periodType)).join('')}
-      </div>
-    </div>
-  `).join('');
-
-  attachAccordionEvents(wrap);
-}
-
-function renderSummaryItemHtml(it, periodType) {
-  if (it.input_type === 'narukatsu') {
-    const n = it.narukatsuData || {};
-    if (periodType === 'day') {
+    const areaRows = naru.areaStats.map(st => {
+      const ta = tAreas[st.area] || {};
       return `
-        <div class="field-block">
-          <div class="kpi-top"><span class="kpi-name">${escHtml(it.item_name)}</span><span class="kpi-val">${formatNum(it.value, '人')}</span></div>
-        </div>`;
-    }
-    const maxV = Math.max(1, ...(n.series || []).map(s => s.value || 0));
-    const seriesHtml = (periodType === 'week' && n.series && n.series.length) ? `
-      <div class="naru-series">
-        ${n.series.map(s => {
-          const h = s.value !== null ? Math.max(8, Math.round((s.value / maxV) * 56)) : 4;
-          return `
-            <div class="naru-bar-col">
-              <div class="naru-bar-val">${s.value !== null ? s.value : '—'}</div>
-              <div class="naru-bar ${s.isWeekend ? 'wknd' : ''}" style="height:${h}px;opacity:${s.value !== null ? 1 : 0.2}"></div>
-              <div class="naru-bar-lbl">${s.date.slice(5).replace('-','/')}(${s.dowLabel})</div>
-            </div>`;
-        }).join('')}
-      </div>` : '';
+        <tr>
+          <td><strong>${escHtml(st.area)}</strong></td>
+          <td class="num">${ta.weekday !== undefined ? ta.weekday + '人' : '-'}</td>
+          <td class="num">${st.weekdayAvg !== null ? st.weekdayAvg.toFixed(1) + '人' : '-'}</td>
+          <td class="num">${ta.weekend !== undefined ? ta.weekend + '人' : '-'}</td>
+          <td class="num">${st.weekendAvg !== null ? st.weekendAvg.toFixed(1) + '人' : '-'}</td>
+          <td class="num">${fmtNum(st.totalSum)}人</td>
+        </tr>
+      `;
+    }).join('');
 
-    return `
-      <div class="field-block">
-        <div class="kpi-name">${escHtml(it.item_name)}</div>
-        <div class="naru-grid">
-          <div class="naru-box">
-            <div class="lbl">平日平均（火水木 / ${n.weekdayDays || 0}日）</div>
-            <div class="val">${n.weekdayAvg !== null && n.weekdayAvg !== undefined ? n.weekdayAvg + '人' : '—'}</div>
-            <div class="hint-text">目標: ${n.weekdayTarget !== null && n.weekdayTarget !== undefined ? n.weekdayTarget + '人' : '未設定'}</div>
-          </div>
-          <div class="naru-box">
-            <div class="lbl">土日平均（土日 / ${n.weekendDays || 0}日）</div>
-            <div class="val">${n.weekendAvg !== null && n.weekendAvg !== undefined ? n.weekendAvg + '人' : '—'}</div>
-            <div class="hint-text">目標: ${n.weekendTarget !== null && n.weekendTarget !== undefined ? n.weekendTarget + '人' : '未設定'}</div>
-          </div>
-        </div>
-        ${seriesHtml}
-      </div>`;
-  }
-
-  if (it.input_type === 'split_12' || it.input_type === 'split_6') {
-    const segs = (it.splitData && it.splitData.segments) || [];
-    const pct = (it.target && it.value !== null) ? Math.round((it.value / it.target) * 100) : null;
-    return `
-      <div class="field-block">
-        <div class="kpi-top">
-          <span class="kpi-name">${escHtml(it.item_name)}</span>
-          <span class="kpi-val">${formatNum(it.value, it.unit)}</span>
-        </div>
-        ${it.target !== null ? `<div class="kpi-target-line"><span>目標: ${formatNum(it.target, it.unit)}</span><span>${pct !== null ? pct + '%' : ''}</span></div>` : ''}
-        <div class="staff-mini-list">
-          ${segs.map(s => `
-            <div class="staff-mini-row">
-              <span>${escHtml(s.name)}</span>
-              <strong>${formatNum(s.actual, it.unit)}${s.target !== null ? ` <span class="hint-text">/ 目標 ${formatNum(s.target, it.unit)}</span>` : ''}</strong>
-            </div>
-          `).join('')}
-        </div>
-      </div>`;
-  }
-
-  if (it.input_type === 'number' || it.input_type === 'percent') {
-    const pct = (it.target && it.target > 0 && it.value !== null) ? Math.round((it.value / it.target) * 100) : null;
-    const barCls = pct === null ? '' : (pct >= 100 ? 'ok' : pct < 70 ? 'warn' : '');
-    const titleLabel = it.item_id === 'sales_total' ? '売上（ストア全体）' : it.item_name;
-    const staffHtml = (it.staffBreakdown && it.staffBreakdown.length > 0) ? `
-      <div class="staff-mini-list">
-        ${it.staffBreakdown.map(sb => {
-          const spct = (sb.target && sb.target > 0 && sb.actual !== null) ? Math.round((sb.actual / sb.target) * 100) : null;
-          return `
-            <div class="staff-mini-row">
-              <span>${escHtml(sb.staff)}</span>
-              <strong>
-                ${formatNum(sb.actual, it.unit)}
-                ${sb.target !== null ? ` <span class="hint-text">/ 目標 ${formatNum(sb.target, it.unit)}</span>` : ''}
-                ${spct !== null ? ` <span class="cell-pct ${spct >= 100 ? 'ok' : ''}">${spct}%</span>` : ''}
-              </strong>
-            </div>`;
-        }).join('')}
-      </div>` : '';
-    const histHtml = (it.entries && it.entries.length > 0) ? `
-      <div class="entry-log-list">
-        ${it.entries.map(e => `<div class="entry-log-item"><div class="entry-log-meta">${escHtml(e.date)} / ${escHtml(e.staff)}</div><div class="entry-log-text">${escHtml(e.text)}</div></div>`).join('')}
-      </div>` : '';
-
-    return `
-      <div class="field-block">
-        <div class="kpi-top">
-          <span class="kpi-name">${escHtml(titleLabel)}</span>
-          <span class="kpi-val">${formatNum(it.value, it.unit)}</span>
-        </div>
-        ${it.target !== null ? `
-          <div class="kpi-target-line">
-            <span>目標: ${formatNum(it.target, it.unit)}</span>
-            <strong>${pct !== null ? `達成率 ${pct}%` : ''}</strong>
-          </div>
-          <div class="progress-track"><div class="progress-fill ${barCls}" style="width:${Math.min(100, pct || 0)}%"></div></div>
-        ` : ''}
-        ${staffHtml}
-        ${histHtml}
-      </div>`;
-  }
-
-  const entries = it.entries || [];
-  return `
-    <div class="field-block">
-      <div class="kpi-top">
-        <span class="kpi-name">${escHtml(it.item_name)}</span>
-        <span class="scope-tag">${entries.length}件</span>
+    const dailyHtml = (periodType === 'week' && naru.dailyRows.length) ? `
+      <div class="table-scroll" style="margin-top:10px;">
+        <table class="data-table">
+          <thead><tr><th>日付</th><th>区分</th>${naru.areas.map(a => `<th class="num">${escHtml(a)}</th>`).join('')}<th class="num">合計</th></tr></thead>
+          <tbody>
+            ${naru.dailyRows.map(d => `
+              <tr>
+                <td>${escHtml(d.date)}（${getWeekdayJP(d.date)}）</td>
+                <td>${d.dayKind === 'weekday' ? '平日' : (d.dayKind === 'weekend' ? '土日' : '他')}</td>
+                ${naru.areas.map(a => `<td class="num">${fmtNum(d.areas[a] || 0)}</td>`).join('')}
+                <td class="num"><strong>${fmtNum(d.total)}人</strong></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
       </div>
-      ${entries.length === 0
-        ? `<p class="hint-text">記入なし</p>`
-        : `<div class="entry-log-list">
-            ${entries.map(e => `
-              <div class="entry-log-item">
-                <div class="entry-log-meta">${escHtml(e.date)} ${e.staff ? `・ ${escHtml(e.staff)}` : ''}</div>
-                <div class="entry-log-text">${escHtml(e.text)}</div>
-              </div>`).join('')}
-           </div>`}
-    </div>`;
+    ` : '';
+
+    return `
+      <div class="item-block">
+        <div class="item-head"><div class="item-label">成る活 参加人数（エリア別平均＆合計）</div></div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr><th>エリア</th><th class="num">平日目標</th><th class="num">平日平均</th><th class="num">土日目標</th><th class="num">土日平均</th><th class="num">延べ人数</th></tr>
+            </thead>
+            <tbody>
+              ${areaRows}
+              <tr class="total-row">
+                <td>ストア合計</td>
+                <td class="num">${tRec && tRec.total_number !== '' ? tRec.total_number + '人' : '-'}</td>
+                <td class="num">${naru.weekdayAvg !== null ? naru.weekdayAvg.toFixed(1) + '人' : '-'}</td>
+                <td class="num">${tRec && tRec.total_number_2 !== '' ? tRec.total_number_2 + '人' : '-'}</td>
+                <td class="num">${naru.weekendAvg !== null ? naru.weekendAvg.toFixed(1) + '人' : '-'}</td>
+                <td class="num">${fmtNum(naru.dailyRows.reduce((s, d) => s + d.total, 0))}人</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        ${dailyHtml}
+      </div>
+    `;
+  }
+
+  // 複数件明細の一覧＆自動集計
+  if (ROW_SCHEMAS[type]) {
+    const schema = ROW_SCHEMAS[type];
+    const logs = actuals
+      .filter(r => r.item_id === it.item_id && !r.staff && r.detail_value)
+      .sort((a, b) => String(a.target_date).localeCompare(String(b.target_date)));
+
+    const flat = [];
+    logs.forEach(l => {
+      const arr = parseJsonSafe(l.detail_value, []);
+      if (Array.isArray(arr)) {
+        arr.forEach(row => flat.push(Object.assign({ _date: l.target_date }, row)));
+      }
+    });
+
+    if (!flat.length) {
+      return `<div class="item-block"><div class="item-label">${escHtml(it.item_name)}</div><div class="empty-note" style="margin-top:6px;">記録なし</div></div>`;
+    }
+
+    // スタッフ別サマリー（スタッフ欄がある明細の場合）
+    let staffSummaryHtml = '';
+    if (schema.fields.some(f => f.key === 'staff')) {
+      const bySt = {};
+      flat.forEach(r => {
+        const st = r.staff || '未選択';
+        if (!bySt[st]) bySt[st] = { count: 0, sum: 0 };
+        bySt[st].count++;
+        if (schema.sumField) bySt[st].sum += Number(r[schema.sumField]) || 0;
+      });
+      const chips = Object.keys(bySt).map(st => {
+        const s = bySt[st];
+        const valPart = schema.sumField ? ` / ${fmtNum(s.sum)}${schema.sumUnit}` : '';
+        return `<span class="target-chip">${escHtml(st)}：${s.count}件${escHtml(valPart)}</span>`;
+      });
+      staffSummaryHtml = `<div class="target-chip-row" style="margin-bottom:8px;">${chips.join('')}</div>`;
+    }
+
+    let totalBadge = `<span>計 ${flat.length}件</span>`;
+    if (type === 'rows_workshop') {
+      const tSum = flat.reduce((s, r) => s + (Number(r.targetMin) || 0), 0);
+      const aSum = flat.reduce((s, r) => s + (Number(r.actualMin) || 0), 0);
+      totalBadge += `<span>／ 目標合計 ${fmtMinutes(tSum)} ／ 実作業合計 ${fmtMinutes(aSum)}</span>`;
+    } else if (schema.sumField) {
+      const s = flat.reduce((acc, r) => acc + (Number(r[schema.sumField]) || 0), 0);
+      totalBadge += `<span>／ 合計：<span class="auto-sum-val">${schema.sumUnit === '分' ? fmtMinutes(s) : fmtNum(s) + schema.sumUnit}</span></span>`;
+    }
+
+    const ths = `<th>日付</th>` + schema.fields.map(f =>
+      `<th class="${f.type === 'number' ? 'num' : ''}">${escHtml(f.label)}</th>`
+    ).join('');
+
+    const trs = flat.map(r => `
+      <tr>
+        <td style="white-space:nowrap;">${escHtml(r._date)}</td>
+        ${schema.fields.map(f => {
+          const v = r[f.key] || '';
+          if (f.type === 'number') return `<td class="num">${v !== '' ? fmtNum(v) : '-'}</td>`;
+          return `<td>${escHtml(v)}</td>`;
+        }).join('')}
+      </tr>
+    `).join('');
+
+    return `
+      <div class="item-block">
+        <div class="item-head">
+          <div class="item-label">${escHtml(it.item_name)}</div>
+          <div class="auto-sum-bar">${totalBadge}</div>
+        </div>
+        ${staffSummaryHtml}
+        <div class="table-scroll">
+          <table class="data-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>
+        </div>
+      </div>
+    `;
+  }
+
+  // 12区分 / 6区分集計
+  if (type === 'split_12' || type === 'split_6') {
+    const labels = type === 'split_12' ? (state.config.visitGenders || []) : (state.config.customerSegments || []);
+    const sums = {};
+    labels.forEach(l => sums[l] = 0);
+    actuals.filter(r => r.item_id === it.item_id && !r.staff && r.detail_value).forEach(r => {
+      const m = parseJsonSafe(r.detail_value, {});
+      labels.forEach(l => sums[l] += Number(m[l]) || 0);
+    });
+    const total = labels.reduce((s, l) => s + sums[l], 0);
+    return `
+      <div class="item-block">
+        <div class="item-head">
+          <div class="item-label">${escHtml(it.item_name)}</div>
+          <div class="auto-sum-bar"><span>合計：<span class="auto-sum-val">${fmtNum(total)}</span>${escHtml(it.unit)}</span></div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>区分</th><th class="num">実績</th></tr></thead>
+            <tbody>
+              ${labels.map(l => `<tr><td>${escHtml(l)}</td><td class="num">${fmtNum(sums[l])}${escHtml(it.unit)}</td></tr>`).join('')}
+              <tr class="total-row"><td>合計</td><td class="num">${fmtNum(total)}${escHtml(it.unit)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  // 数値・パーセント
+  if (type === 'number' || type === 'percent') {
+    const agg = periodType === 'week' ? it.agg_week : it.agg_month;
+    const isLast = String(agg).startsWith('last');
+    const val = isLast ? getLastStoreItem(actuals, it.item_id) : sumStoreItem(actuals, it.item_id);
+    const valStr = val === null ? '記録なし' : `${fmtNum(val)}${it.unit}`;
+    return `
+      <div class="item-block">
+        <div class="item-head">
+          <div class="item-label">${escHtml(it.item_name)}</div>
+          <div class="auto-sum-bar"><span class="auto-sum-val">${escHtml(valStr)}</span></div>
+        </div>
+      </div>
+    `;
+  }
+
+  // テキスト / PDCAリスト
+  const txtRows = actuals
+    .filter(r => r.item_id === it.item_id && !r.staff && String(r.detail_value || '').trim())
+    .sort((a, b) => String(a.target_date).localeCompare(String(b.target_date)));
+
+  if (!txtRows.length) {
+    return `<div class="item-block"><div class="item-label">${escHtml(it.item_name)}</div><div class="empty-note" style="margin-top:6px;">記載なし</div></div>`;
+  }
+  return `
+    <div class="item-block">
+      <div class="item-label" style="margin-bottom:6px;">${escHtml(it.item_name)}</div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th style="width:110px;">日付</th><th>内容</th></tr></thead>
+          <tbody>
+            ${txtRows.map(r => `<tr><td>${escHtml(r.target_date)}</td><td style="white-space:pre-wrap;">${escHtml(r.detail_value)}</td></tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
 }
 
-// ==============================================================================
-// タブ3：ストア比較（週・月のみ／数値のみ）
-// ==============================================================================
-async function loadCompareData() {
-  const { periodType, periodKey } = state.compare;
-  document.querySelectorAll('[data-cmp-period]').forEach(b => b.classList.toggle('active', b.dataset.cmpPeriod === periodType));
-  const disp = formatPeriodDisplay(periodType, periodKey);
-  document.getElementById('cmpPeriodLabel').textContent = disp.main;
-  document.getElementById('cmpPeriodSub').textContent = disp.sub;
+/* =========================================================
+ * タブ5：ストア比較（本社除外・ウェブ含む横並び比較）
+ * ========================================================= */
+async function loadCompareTab() {
+  const mode = state.comparePeriod;
+  const periodKey = mode === 'week' ? state.compareWeekKey : state.compareMonthKey;
+  if (mode === 'week') {
+    renderDateControls('compareDateControls', 'week', state.compareWeekKey, (val) => {
+      state.compareWeekKey = val;
+      loadCompareTab();
+    });
+    document.getElementById('compareMetaBar').innerHTML = `<span>週次比較：<strong>${escHtml(getWeekRangeLabel(state.compareWeekKey))}</strong></span>`;
+  } else {
+    renderDateControls('compareDateControls', 'month', state.compareMonthKey, (val) => {
+      state.compareMonthKey = val;
+      loadCompareTab();
+    });
+    document.getElementById('compareMetaBar').innerHTML = `<span>月次比較：<strong>${escHtml(state.compareMonthKey)}</strong></span>`;
+  }
 
-  showLoading('ストア比較を集計中...');
+  showLoading('ストア比較データを集計中...');
   try {
-    const data = await apiCall({ action: 'getCompare', periodType, periodKey });
-    renderCompareTable(data);
+    const res = await apiCall('getCompareReport', { period_type: mode, period_key: periodKey });
+    renderCompareReport(res.stores || [], res.actuals || [], res.targets || []);
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -1795,71 +2421,104 @@ async function loadCompareData() {
   }
 }
 
-function renderCompareTable(data) {
-  const wrap = document.getElementById('compareContent');
-  if (!data.rows || data.rows.length === 0) {
-    wrap.innerHTML = `<div class="notice-card">比較する数値項目がありません。</div>`;
-    return;
-  }
+function renderCompareReport(stores, actuals, targets) {
+  const el = document.getElementById('compareContainer');
+  const rows = stores.map(st => {
+    const stAct = actuals.filter(r => r.store === st);
+    const stTgt = targets.filter(t => t.store === st && !t.staff);
+    const getT = (tid) => {
+      const f = stTgt.find(x => x.target_id === tid);
+      return f && f.total_number !== '' ? Number(f.total_number) : null;
+    };
+    const sales = sumStoreItem(stAct, 'sales_total');
+    const salesT = getT('t_sales_total');
+    const rate = salesT && salesT > 0 ? Math.round((sales / salesT) * 100) : null;
+    const isWeb = st === '🟪ウェブ';
+    const naru = isWeb ? null : calcNarukatsuStats(stAct, st);
 
-  wrap.innerHTML = `
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th>項目</th>
-          ${data.stores.map(st => `<th>${escHtml(st)}</th>`).join('')}
-        </tr>
-      </thead>
-      <tbody>
-        ${data.rows.map(r => `
-          <tr>
-            <td><span class="kpi-cat">${escHtml(r.category)}</span><br><strong>${escHtml(r.item_name)}</strong></td>
-            ${data.stores.map(st => {
-              const cell = r.stores[st] || {};
-              if (cell.na) return `<td style="color:#cbd5e1;text-align:center;">—</td>`;
-              if (r.input_type === 'narukatsu') {
-                const n = cell.narukatsu || {};
-                const wd = (n.weekdayAvg !== null && n.weekdayAvg !== undefined) ? `${n.weekdayAvg}人` : '—';
-                const we = (n.weekendAvg !== null && n.weekendAvg !== undefined) ? `${n.weekendAvg}人` : '—';
-                return `<td>平:${wd}<span class="cell-sub">土:${we}</span></td>`;
-              }
-              const pct = (cell.target && cell.target > 0 && cell.actual !== null)
-                ? Math.round((cell.actual / cell.target) * 100) : null;
-              return `<td>
-                <strong>${formatNum(cell.actual, r.unit)}</strong>
-                ${cell.target !== null && cell.target !== undefined ? `<span class="cell-sub">目:${formatNum(cell.target, r.unit)}</span>` : ''}
-                ${pct !== null ? `<span class="cell-pct ${pct >= 100 ? 'ok' : ''}">${pct}%</span>` : ''}
-              </td>`;
-            }).join('')}
-          </tr>
-        `).join('')}
-      </tbody>
-    </table>
+    return {
+      store: st,
+      isWeb,
+      sales,
+      salesT,
+      rate,
+      callCount: isWeb ? null : sumStoreItem(stAct, 'call_count'),
+      monoKobetsu: isWeb ? null : sumStoreItem(stAct, 'mono_kobetsu_amount'),
+      delivery: isWeb ? null : sumStoreItem(stAct, 'delivery_amount'),
+      order: isWeb ? null : sumStoreItem(stAct, 'acc_order_amount'),
+      naruW: naru && naru.weekdayAvg !== null ? naru.weekdayAvg.toFixed(1) : '-',
+      naruE: naru && naru.weekendAvg !== null ? naru.weekendAvg.toFixed(1) : '-'
+    };
+  });
+
+  const totSales = rows.reduce((s, r) => s + r.sales, 0);
+  const totSalesT = rows.reduce((s, r) => s + (r.salesT || 0), 0);
+  const totRate = totSalesT > 0 ? `${Math.round((totSales / totSalesT) * 100)}%` : '-';
+
+  el.innerHTML = `
+    <article class="cat-card">
+      <header class="cat-header"><h2 class="cat-title">全ストア主要KPI 横並び比較</h2></header>
+      <div class="cat-body">
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ストア</th>
+                <th class="num">売上目標</th>
+                <th class="num">売上実績</th>
+                <th class="num">達成率</th>
+                <th class="num">行コール人数</th>
+                <th class="num">個別モノレコ</th>
+                <th class="num">納車納品</th>
+                <th class="num">成る活(平/土日)</th>
+                <th class="num">発注合計</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(r => `
+                <tr>
+                  <td><strong>${escHtml(r.store)}</strong></td>
+                  <td class="num">${r.salesT !== null ? fmtYen(r.salesT) : '-'}</td>
+                  <td class="num"><strong>${fmtYen(r.sales)}</strong></td>
+                  <td class="num">${r.rate !== null ? r.rate + '%' : '-'}</td>
+                  <td class="num">${r.isWeb ? '—' : fmtNum(r.callCount) + '人'}</td>
+                  <td class="num">${r.isWeb ? '—' : fmtYen(r.monoKobetsu)}</td>
+                  <td class="num">${r.isWeb ? '—' : fmtYen(r.delivery)}</td>
+                  <td class="num">${r.isWeb ? '—' : `${r.naruW} / ${r.naruE}`}</td>
+                  <td class="num">${r.isWeb ? '—' : fmtYen(r.order)}</td>
+                </tr>
+              `).join('')}
+              <tr class="total-row">
+                <td>全ストア合計</td>
+                <td class="num">${totSalesT > 0 ? fmtYen(totSalesT) : '-'}</td>
+                <td class="num">${fmtYen(totSales)}</td>
+                <td class="num">${totRate}</td>
+                <td class="num">${fmtNum(rows.reduce((s, r) => s + (r.callCount || 0), 0))}人</td>
+                <td class="num">${fmtYen(rows.reduce((s, r) => s + (r.monoKobetsu || 0), 0))}</td>
+                <td class="num">${fmtYen(rows.reduce((s, r) => s + (r.delivery || 0), 0))}</td>
+                <td class="num">—</td>
+                <td class="num">${fmtYen(rows.reduce((s, r) => s + (r.order || 0), 0))}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
   `;
 }
 
-// ==============================================================================
-// タブ4：年間レビュー
-// ==============================================================================
-async function loadYearlyData() {
-  document.getElementById('yearLabel').textContent = `${state.yearly.year}年`;
-  const storeBar = document.getElementById('yearlyStoreBar');
-  storeBar.innerHTML = state.master.compareStores.map(st =>
-    `<button type="button" class="store-pill ${st === state.yearly.viewStore ? 'active' : ''}" data-ys="${escHtml(st)}">${escHtml(st)}</button>`
-  ).join('');
-  storeBar.querySelectorAll('.store-pill').forEach(b => b.addEventListener('click', () => {
-    state.yearly.viewStore = b.dataset.ys;
-    loadYearlyData();
-  }));
-
-  showLoading(`${state.yearly.year}年のデータを集計中...`);
+/* =========================================================
+ * タブ6：年間レビュー（12ヶ月推移表＆SVGグラフ）
+ * ========================================================= */
+async function loadAnnualTab() {
+  document.getElementById('annualMetaBar').innerHTML = `
+    <span>対象年：<strong>${escHtml(state.annualYear)}年</strong></span>
+    <span>表示対象：<strong>${state.annualStore === 'ALL' ? '全ストア合計' : escHtml(state.annualStore)}</strong></span>
+  `;
+  showLoading('年間データを集計中...');
   try {
-    const data = await apiCall({
-      action: 'getYearly',
-      year: state.yearly.year,
-      viewStore: state.yearly.viewStore
-    });
-    renderYearlyTable(data);
+    const res = await apiCall('getAnnualReport', { year: state.annualYear, store: state.annualStore });
+    renderAnnualReport(res.year, res.actuals || [], res.targets || []);
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -1867,99 +2526,95 @@ async function loadYearlyData() {
   }
 }
 
-function renderYearlyTable(data) {
-  const wrap = document.getElementById('yearlyContent');
-  const canJump = state.master.summaryStores.includes(data.store);
+function renderAnnualReport(year, actuals, targets) {
+  const el = document.getElementById('annualContainer');
+  const months = [];
+  for (let m = 1; m <= 12; m++) {
+    const ym = `${year}-${pad2(m)}`;
+    const mAct = actuals.filter(r => r.year_month === ym && !r.staff);
+    const mTgt = targets.filter(t => t.period_key === ym && !t.staff);
+    const sales = mAct.filter(r => r.item_id === 'sales_total').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
+    const salesT = mTgt.filter(t => t.target_id === 't_sales_total').reduce((s, t) => s + (Number(t.total_number) || 0), 0);
+    const call = mAct.filter(r => r.item_id === 'call_count').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
+    const monoK = mAct.filter(r => r.item_id === 'mono_kobetsu_amount').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
+    const deliv = mAct.filter(r => r.item_id === 'delivery_amount').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
+    const order = mAct.filter(r => r.item_id === 'acc_order_amount').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
+    months.push({ m, ym, sales, salesT, call, monoK, deliv, order });
+  }
 
-  wrap.innerHTML = `
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th>項目</th>
-          ${data.months.map(mo => `
-            <th>${canJump
-              ? `<button type="button" class="month-jump-btn" data-ym="${mo.yearMonth}">${mo.monthLabel}</button>`
-              : mo.monthLabel}
-            </th>`).join('')}
-        </tr>
-      </thead>
-      <tbody>
-        ${data.items.map(it => `
-          <tr>
-            <td><span class="kpi-cat">${escHtml(it.category)}</span><br><strong>${escHtml(it.item_name)}</strong></td>
-            ${data.months.map(mo => {
-              const v = mo.values[it.item_id] || {};
-              if (it.input_type === 'narukatsu') {
-                const n = v.narukatsu || {};
-                const wd = (n.weekdayAvg !== null && n.weekdayAvg !== undefined) ? `${n.weekdayAvg}` : '—';
-                const we = (n.weekendAvg !== null && n.weekendAvg !== undefined) ? `${n.weekendAvg}` : '—';
-                return `<td>平:${wd}<span class="cell-sub">土:${we}</span></td>`;
-              }
-              return `<td>
-                <strong>${formatNum(v.actual, it.unit)}</strong>
-                ${v.target !== null && v.target !== undefined ? `<span class="cell-sub">目:${formatNum(v.target, it.unit)}</span>` : ''}
-              </td>`;
-            }).join('')}
-          </tr>
-        `).join('')}
-      </tbody>
-    </table>
+  const maxSales = Math.max(1, ...months.map(x => Math.max(x.sales, x.salesT)));
+  const svgW = 720, svgH = 220, padL = 16, padB = 28, chartH = 165;
+  const slotW = (svgW - padL * 2) / 12;
+  const bars = months.map((x, idx) => {
+    const gx = padL + idx * slotW;
+    const hT = Math.round((x.salesT / maxSales) * chartH);
+    const hA = Math.round((x.sales / maxSales) * chartH);
+    return `
+      <rect x="${gx + 6}" y="${18 + chartH - hT}" width="${slotW * 0.36}" height="${hT}" fill="#cbd5e1" rx="3"></rect>
+      <rect x="${gx + 6 + slotW * 0.4}" y="${18 + chartH - hA}" width="${slotW * 0.36}" height="${hA}" fill="#0f766e" rx="3"></rect>
+      <text x="${gx + slotW / 2}" y="${svgH - 8}" text-anchor="middle" font-size="11" fill="#475569">${x.m}月</text>
+    `;
+  }).join('');
+
+  const totSales = months.reduce((s, x) => s + x.sales, 0);
+  const totSalesT = months.reduce((s, x) => s + x.salesT, 0);
+
+  el.innerHTML = `
+    <article class="cat-card">
+      <header class="cat-header"><h2 class="cat-title">${escHtml(year)}年 月別売上推移（灰：目標 ／ 緑：実績）</h2></header>
+      <div class="cat-body">
+        <div class="chart-wrap">
+          <svg viewBox="0 0 ${svgW} ${svgH}" width="100%" style="max-width:760px;min-width:460px;display:block;margin:0 auto;">
+            <line x1="${padL}" y1="${18 + chartH}" x2="${svgW - padL}" y2="${18 + chartH}" stroke="#94a3b8" stroke-width="1" />
+            ${bars}
+          </svg>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>月</th>
+                <th class="num">売上目標</th>
+                <th class="num">売上実績</th>
+                <th class="num">達成率</th>
+                <th class="num">行コール</th>
+                <th class="num">個別モノレコ</th>
+                <th class="num">納車納品</th>
+                <th class="num">発注合計</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${months.map(x => `
+                <tr>
+                  <td>${x.m}月</td>
+                  <td class="num">${x.salesT ? fmtYen(x.salesT) : '-'}</td>
+                  <td class="num"><strong>${fmtYen(x.sales)}</strong></td>
+                  <td class="num">${x.salesT ? Math.round((x.sales / x.salesT) * 100) + '%' : '-'}</td>
+                  <td class="num">${fmtNum(x.call)}人</td>
+                  <td class="num">${fmtYen(x.monoK)}</td>
+                  <td class="num">${fmtYen(x.deliv)}</td>
+                  <td class="num">${fmtYen(x.order)}</td>
+                </tr>
+              `).join('')}
+              <tr class="total-row">
+                <td>年間合計</td>
+                <td class="num">${totSalesT ? fmtYen(totSalesT) : '-'}</td>
+                <td class="num">${fmtYen(totSales)}</td>
+                <td class="num">${totSalesT ? Math.round((totSales / totSalesT) * 100) + '%' : '-'}</td>
+                <td class="num">${fmtNum(months.reduce((s, x) => s + x.call, 0))}人</td>
+                <td class="num">${fmtYen(months.reduce((s, x) => s + x.monoK, 0))}</td>
+                <td class="num">${fmtYen(months.reduce((s, x) => s + x.deliv, 0))}</td>
+                <td class="num">${fmtYen(months.reduce((s, x) => s + x.order, 0))}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
   `;
-
-  wrap.querySelectorAll('.month-jump-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.summary.periodType = 'month';
-      state.summary.periodKey = btn.dataset.ym;
-      state.summary.viewStore = data.store;
-      switchTab('summary');
-    });
-  });
 }
 
-// ==============================================================================
-// 共通ヘルパー
-// ==============================================================================
-function groupByCategory(items) {
-  const map = new Map();
-  items.forEach(it => {
-    if (!map.has(it.category)) map.set(it.category, []);
-    map.get(it.category).push(it);
-  });
-  return Array.from(map.entries()).map(([cat, list]) => ({ cat, items: list }));
-}
-
-function attachAccordionEvents(root) {
-  root.querySelectorAll('.cat-header').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const card = btn.closest('.cat-card');
-      card.classList.toggle('open');
-      if (card.dataset.cat) state.entry.openCats[card.dataset.cat] = card.classList.contains('open');
-    });
-  });
-}
-
-function updateCatBadges(root, items, checkFn) {
-  const groups = groupByCategory(items);
-  groups.forEach(g => {
-    const card = root.querySelector(`.cat-card[data-cat="${CSS.escape(g.cat)}"]`);
-    if (!card) return;
-    const filled = g.items.filter(checkFn).length;
-    const badge = card.querySelector('.cat-badge');
-    badge.textContent = `${filled} / ${g.items.length}`;
-    badge.classList.toggle('has-data', filled > 0);
-  });
-}
-
-// ==============================================================================
-// 安全な起動（DOM準備済みでも確実に初期化）
-// ==============================================================================
-function bootApp() {
-  initLoginUI();
-  bindAppEvents();
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', bootApp);
-} else {
-  bootApp();
-}
+/* =========================================================
+ * 起動
+ * ========================================================= */
+document.addEventListener('DOMContentLoaded', initLoginScreen);

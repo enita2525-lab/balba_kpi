@@ -3,230 +3,194 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <meta http-equiv="Pragma" content="no-cache" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="バルバ数値管理" />
   <title>バルバワークス 業務数値管理</title>
-  <link rel="manifest" href="manifest.json?v=3" />
-  <link rel="stylesheet" href="style.css?v=3" />
+  <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <!-- ローディングオーバーレイ -->
-  <div id="loadingOverlay" class="loading-overlay hidden">
-    <div class="spinner"></div>
-    <div id="loadingText" class="loading-text">読み込み中...</div>
+  <!-- ローディング -->
+  <div id="loadingOverlay" class="loading-overlay hidden" aria-live="polite">
+    <div class="loading-box">
+      <div class="spinner"></div>
+      <div id="loadingText" class="loading-text">読み込み中...</div>
+    </div>
   </div>
 
   <!-- トースト通知 -->
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
 
-  <!-- ログイン画面（PC/スマホとも初期HTMLにボタンを配置して表示漏れを防止） -->
-  <section id="loginScreen" class="login-screen">
-    <div class="login-card">
-      <div class="login-header">
-        <div class="brand-badge">BALBA WORKS</div>
-        <h1>業務数値管理</h1>
-        <p class="sub-text">所属ストアと個人名を選択してログインしてください</p>
-      </div>
-
-      <div class="form-group">
-        <label class="form-label">① 所属ストアを選択 <span class="req">必須</span></label>
-        <div id="loginStoreGrid" class="chip-grid">
-          <button type="button" class="chip-btn" data-store="🟦フクイ">🟦フクイ</button>
-          <button type="button" class="chip-btn" data-store="🟧イシカワ">🟧イシカワ</button>
-          <button type="button" class="chip-btn" data-store="🟨タカオカ">🟨タカオカ</button>
-          <button type="button" class="chip-btn" data-store="🟪ウェブ">🟪ウェブ</button>
-          <button type="button" class="chip-btn" data-store="◼️本社">◼️本社</button>
+  <!-- ログイン画面 -->
+  <main id="loginView" class="login-view">
+    <section class="login-card">
+      <div class="login-brand">
+        <div class="brand-mark">BW</div>
+        <div>
+          <h1 class="login-title">バルバワークス</h1>
+          <p class="login-subtitle">業務数値管理システム v2</p>
         </div>
       </div>
 
-      <div class="form-group">
-        <label class="form-label">② 個人名を選択 <span class="req">必須</span></label>
-        <div id="loginStaffGrid" class="chip-grid staff-grid">
-          <button type="button" class="chip-btn" data-staff="黒川">黒川</button>
-          <button type="button" class="chip-btn" data-staff="三好">三好</button>
-          <button type="button" class="chip-btn" data-staff="寺本">寺本</button>
-          <button type="button" class="chip-btn" data-staff="橋本">橋本</button>
-          <button type="button" class="chip-btn" data-staff="和郎">和郎</button>
-          <button type="button" class="chip-btn" data-staff="智子">智子</button>
-          <button type="button" class="chip-btn" data-staff="正一">正一</button>
-          <button type="button" class="chip-btn" data-staff="みどり">みどり</button>
-          <button type="button" class="chip-btn" data-staff="谷江">谷江</button>
-          <button type="button" class="chip-btn" data-staff="BOSS">BOSS</button>
+      <form id="loginForm" class="login-form">
+        <div class="form-group">
+          <label for="loginStore">ストアを選択</label>
+          <select id="loginStore" required>
+            <option value="🟦フクイ">🟦フクイ</option>
+            <option value="🟧イシカワ">🟧イシカワ</option>
+            <option value="🟨タカオカ">🟨タカオカ</option>
+            <option value="🟪ウェブ">🟪ウェブ</option>
+            <option value="◼️本社">◼️本社</option>
+          </select>
         </div>
-      </div>
 
-      <div class="form-group">
-        <label class="form-label" for="loginPasscode">③ 社内パスコード <span class="req">必須</span></label>
-        <input id="loginPasscode" type="password" class="input-field" placeholder="パスコードを入力" autocomplete="current-password" />
-      </div>
-
-      <details id="apiSettingDetails" class="api-details">
-        <summary>初回設定（GAS URLの設定・変更）</summary>
-        <div class="api-details-body">
-          <label class="form-label" for="gasUrlInput">GAS ウェブアプリURL</label>
-          <input id="gasUrlInput" type="url" class="input-field" placeholder="https://script.google.com/macros/s/.../exec" />
-          <p class="hint-text">※ app.js の DEFAULT_GAS_API_URL に直接書いておくと、スタッフの入力は不要になります。</p>
+        <div class="form-group">
+          <label for="loginStaff">スタッフ名を選択</label>
+          <select id="loginStaff" required></select>
         </div>
-      </details>
 
-      <button id="loginBtn" class="btn-primary btn-block" type="button">ログイン</button>
-    </div>
-  </section>
+        <div class="form-group">
+          <label for="loginPasscode">共通パスコード</label>
+          <input id="loginPasscode" type="password" inputmode="text" autocomplete="current-password" placeholder="パスコードを入力" required />
+        </div>
+
+        <details id="apiSettingDetails" class="api-details">
+          <summary>接続先GAS URL設定（初回・変更時）</summary>
+          <div class="form-group" style="margin-top:10px;">
+            <label for="loginApiUrl">GAS ウェブアプリ URL（/exec）</label>
+            <input id="loginApiUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+            <p class="help-text">app.js 内の DEFAULT_GAS_API_URL が設定済みの場合は空欄のままで接続できます。</p>
+          </div>
+        </details>
+
+        <div id="loginError" class="error-box hidden"></div>
+
+        <button type="submit" class="btn btn-primary btn-block">ログイン</button>
+      </form>
+    </section>
+  </main>
 
   <!-- メインアプリ画面 -->
-  <div id="appShell" class="app-shell hidden">
+  <div id="appView" class="app-view hidden">
     <header class="app-header">
-      <div class="header-left">
-        <span id="headerStoreBadge" class="user-store-badge"></span>
-        <span id="headerStaffName" class="user-staff-name"></span>
-      </div>
-      <div class="header-right">
-        <button id="refreshBtn" class="btn-outline-sm" type="button" title="最新データ取得">更新</button>
-        <button id="switchUserBtn" class="btn-outline-sm" type="button">切替</button>
+      <div class="header-inner">
+        <div class="header-left">
+          <span class="header-logo">BALBA KPI</span>
+          <span id="headerStoreBadge" class="badge badge-store"></span>
+          <span id="headerStaffName" class="header-staff"></span>
+        </div>
+        <nav id="desktopNav" class="desktop-nav" aria-label="メインナビゲーション"></nav>
+        <div class="header-right">
+          <button id="btnLogout" type="button" class="btn btn-ghost btn-sm">ログアウト</button>
+        </div>
       </div>
     </header>
 
-    <main class="app-main">
-      <!-- タブ1：記入（実績・目標） -->
-      <section id="tab-entry" class="tab-panel active">
-        <div id="hqNotice" class="notice-card hidden">
-          <h3>◼️本社アカウントでログイン中</h3>
-          <p>本社の記入・集計は不要です。下部の「ストア集計」「ストア比較」「年間」タブから各ストアの進捗をご確認ください。</p>
-        </div>
-
-        <div id="entryContainer">
-          <div class="segmented-control primary-seg">
-            <button type="button" class="seg-btn active" data-entry-mode="actual">実績記入</button>
-            <button type="button" class="seg-btn" data-entry-mode="target">目標記入</button>
-          </div>
-
-          <div id="entryPeriodTabs" class="segmented-control sub-seg"></div>
-
-          <div class="period-nav-bar">
-            <button id="entryPrevBtn" class="nav-arrow-btn" type="button" aria-label="前の期間">◀</button>
-            <div class="period-nav-center">
-              <div id="entryPeriodLabel" class="period-label"></div>
-              <div id="entryPeriodSub" class="period-sub"></div>
+    <main id="mainContent" class="main-content">
+      <!-- 実績入力タブ -->
+      <section id="tab-input" class="tab-panel hidden">
+        <div class="toolbar-card">
+          <div class="toolbar-row">
+            <div class="seg-control" id="inputPeriodTabs">
+              <button type="button" class="seg-btn active" data-period="day">日次記入</button>
+              <button type="button" class="seg-btn" data-period="week">週次記入</button>
+              <button type="button" class="seg-btn" data-period="month">月次記入</button>
             </div>
-            <button id="entryNextBtn" class="nav-arrow-btn" type="button" aria-label="次の期間">▶</button>
+            <div class="date-nav" id="inputDateControls"></div>
           </div>
-
-          <div id="entryAutoHint" class="info-banner hidden"></div>
-          <div id="todayPlansBox" class="today-plans-box hidden"></div>
-          <div id="entryFormArea" class="form-area"></div>
-
-          <div class="sticky-save-bar">
-            <button id="saveEntryBtn" class="btn-primary btn-block save-btn-inner" type="button">
-              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-                <polyline points="17 21 17 13 7 13 7 21"></polyline>
-                <polyline points="7 3 7 8 15 8"></polyline>
-              </svg>
-              <span>この内容を保存する</span>
-            </button>
-          </div>
+          <div id="inputMetaBar" class="meta-bar"></div>
+        </div>
+        <div id="inputFormContainer" class="cards-stack"></div>
+        <div class="sticky-save-bar">
+          <div id="inputSaveStatus" class="save-status">入力後に「保存する」を押してください</div>
+          <button id="btnSaveActuals" type="button" class="btn btn-primary">実績を保存する</button>
         </div>
       </section>
 
-      <!-- タブ2：ストア別集計 -->
-      <section id="tab-summary" class="tab-panel">
-        <div class="segmented-control sub-seg" id="summaryPeriodTabs">
-          <button type="button" class="seg-btn active" data-sum-period="day">日</button>
-          <button type="button" class="seg-btn" data-sum-period="week">週</button>
-          <button type="button" class="seg-btn" data-sum-period="month">月</button>
-        </div>
-
-        <div id="summaryStoreBar" class="store-pill-bar"></div>
-
-        <div class="period-nav-bar">
-          <button id="sumPrevBtn" class="nav-arrow-btn" type="button" aria-label="前の期間">◀</button>
-          <div class="period-nav-center">
-            <div id="sumPeriodLabel" class="period-label"></div>
-            <div id="sumPeriodSub" class="period-sub"></div>
+      <!-- 目標設定タブ -->
+      <section id="tab-target" class="tab-panel hidden">
+        <div class="toolbar-card">
+          <div class="toolbar-row">
+            <div class="seg-control" id="targetPeriodTabs">
+              <button type="button" class="seg-btn active" data-period="week">週次目標（金〜木）</button>
+              <button type="button" class="seg-btn" data-period="month">月次目標</button>
+            </div>
+            <div class="date-nav" id="targetDateControls"></div>
           </div>
-          <button id="sumNextBtn" class="nav-arrow-btn" type="button" aria-label="次の期間">▶</button>
+          <div id="targetMetaBar" class="meta-bar"></div>
         </div>
-
-        <div id="sumAccessNotice" class="info-banner hidden"></div>
-        <div id="summaryContent" class="summary-content"></div>
+        <div id="targetFormContainer" class="cards-stack"></div>
+        <div class="sticky-save-bar">
+          <div id="targetSaveStatus" class="save-status">目標入力後に「目標を保存する」を押してください</div>
+          <button id="btnSaveTargets" type="button" class="btn btn-primary">目標を保存する</button>
+        </div>
       </section>
 
-      <!-- タブ3：ストア比較（週・月のみ、数値のみ） -->
-      <section id="tab-compare" class="tab-panel">
-        <div class="segmented-control sub-seg" id="comparePeriodTabs">
-          <button type="button" class="seg-btn active" data-cmp-period="week">週比較</button>
-          <button type="button" class="seg-btn" data-cmp-period="month">月比較</button>
-        </div>
-
-        <div class="period-nav-bar">
-          <button id="cmpPrevBtn" class="nav-arrow-btn" type="button" aria-label="前の期間">◀</button>
-          <div class="period-nav-center">
-            <div id="cmpPeriodLabel" class="period-label"></div>
-            <div id="cmpPeriodSub" class="period-sub"></div>
+      <!-- 週次集計タブ -->
+      <section id="tab-week" class="tab-panel hidden">
+        <div class="toolbar-card">
+          <div class="toolbar-row">
+            <div class="inline-select">
+              <label for="weekReportStore">表示ストア</label>
+              <select id="weekReportStore"></select>
+            </div>
+            <div class="date-nav" id="weekReportDateControls"></div>
           </div>
-          <button id="cmpNextBtn" class="nav-arrow-btn" type="button" aria-label="次の期間">▶</button>
+          <div id="weekReportMetaBar" class="meta-bar"></div>
         </div>
-
-        <p class="hint-text mb-8">※ 数値項目のみ表示。🟪ウェブは売上のみ掲載しています。</p>
-        <div id="compareContent" class="table-scroll-wrap"></div>
+        <div id="weekReportContainer" class="cards-stack"></div>
       </section>
 
-      <!-- タブ4：年間レビュー -->
-      <section id="tab-yearly" class="tab-panel">
-        <div class="period-nav-bar">
-          <button id="yearPrevBtn" class="nav-arrow-btn" type="button" aria-label="前年">◀</button>
-          <div class="period-nav-center">
-            <div id="yearLabel" class="period-label"></div>
-            <div class="period-sub">月をタップすると月別詳細（PDCA含む）へ移動</div>
+      <!-- 月次集計タブ -->
+      <section id="tab-month" class="tab-panel hidden">
+        <div class="toolbar-card">
+          <div class="toolbar-row">
+            <div class="inline-select">
+              <label for="monthReportStore">表示ストア</label>
+              <select id="monthReportStore"></select>
+            </div>
+            <div class="date-nav" id="monthReportDateControls"></div>
           </div>
-          <button id="yearNextBtn" class="nav-arrow-btn" type="button" aria-label="翌年">▶</button>
+          <div id="monthReportMetaBar" class="meta-bar"></div>
         </div>
+        <div id="monthReportContainer" class="cards-stack"></div>
+      </section>
 
-        <div id="yearlyStoreBar" class="store-pill-bar"></div>
-        <div id="yearlyContent" class="table-scroll-wrap"></div>
+      <!-- ストア比較タブ -->
+      <section id="tab-compare" class="tab-panel hidden">
+        <div class="toolbar-card">
+          <div class="toolbar-row">
+            <div class="seg-control" id="comparePeriodTabs">
+              <button type="button" class="seg-btn active" data-period="week">週次比較</button>
+              <button type="button" class="seg-btn" data-period="month">月次比較</button>
+            </div>
+            <div class="date-nav" id="compareDateControls"></div>
+          </div>
+          <div id="compareMetaBar" class="meta-bar"></div>
+        </div>
+        <div id="compareContainer" class="cards-stack"></div>
+      </section>
+
+      <!-- 年間レビュータブ -->
+      <section id="tab-annual" class="tab-panel hidden">
+        <div class="toolbar-card">
+          <div class="toolbar-row">
+            <div class="inline-select">
+              <label for="annualStore">表示対象</label>
+              <select id="annualStore"></select>
+            </div>
+            <div class="inline-select">
+              <label for="annualYear">年</label>
+              <select id="annualYear"></select>
+            </div>
+          </div>
+          <div id="annualMetaBar" class="meta-bar"></div>
+        </div>
+        <div id="annualContainer" class="cards-stack"></div>
       </section>
     </main>
 
-    <!-- 下部ナビゲーション（絵文字なし・SVGラインアイコン） -->
-    <nav class="bottom-nav" aria-label="メインナビゲーション">
-      <button type="button" class="nav-tab active" data-tab="entry">
-        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-        </svg>
-        <span class="nav-label">記入</span>
-      </button>
-      <button type="button" class="nav-tab" data-tab="summary">
-        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="18" y1="20" x2="18" y2="10"></line>
-          <line x1="12" y1="20" x2="12" y2="4"></line>
-          <line x1="6" y1="20" x2="6" y2="14"></line>
-          <line x1="3" y1="20" x2="21" y2="20"></line>
-        </svg>
-        <span class="nav-label">ストア集計</span>
-      </button>
-      <button type="button" class="nav-tab" data-tab="compare">
-        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="4" width="7" height="16" rx="1"></rect>
-          <rect x="14" y="4" width="7" height="16" rx="1"></rect>
-        </svg>
-        <span class="nav-label">ストア比較</span>
-      </button>
-      <button type="button" class="nav-tab" data-tab="yearly">
-        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-          <line x1="16" y1="2" x2="16" y2="6"></line>
-          <line x1="8" y1="2" x2="8" y2="6"></line>
-          <line x1="3" y1="10" x2="21" y2="10"></line>
-        </svg>
-        <span class="nav-label">年間</span>
-      </button>
-    </nav>
+    <!-- モバイル下部ナビ（絵文字なし・テキストタブ） -->
+    <nav id="bottomNav" class="bottom-nav" aria-label="モバイルナビゲーション"></nav>
   </div>
 
-  <script src="app.js?v=3"></script>
+  <script src="./app.js"></script>
 </body>
 </html>
