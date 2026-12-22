@@ -3,12 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="バルバ数値管理" />
   <title>バルバワークス 業務数値管理</title>
-  <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json?v=3" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <!-- ローディングオーバーレイ -->
@@ -20,7 +22,7 @@
   <!-- トースト通知 -->
   <div id="toast" class="toast hidden"></div>
 
-  <!-- ログイン画面 -->
+  <!-- ログイン画面（PC/スマホとも初期HTMLにボタンを配置して表示漏れを防止） -->
   <section id="loginScreen" class="login-screen">
     <div class="login-card">
       <div class="login-header">
@@ -31,12 +33,29 @@
 
       <div class="form-group">
         <label class="form-label">① 所属ストアを選択 <span class="req">必須</span></label>
-        <div id="loginStoreGrid" class="chip-grid"></div>
+        <div id="loginStoreGrid" class="chip-grid">
+          <button type="button" class="chip-btn" data-store="🟦フクイ">🟦フクイ</button>
+          <button type="button" class="chip-btn" data-store="🟧イシカワ">🟧イシカワ</button>
+          <button type="button" class="chip-btn" data-store="🟨タカオカ">🟨タカオカ</button>
+          <button type="button" class="chip-btn" data-store="🟪ウェブ">🟪ウェブ</button>
+          <button type="button" class="chip-btn" data-store="◼️本社">◼️本社</button>
+        </div>
       </div>
 
       <div class="form-group">
         <label class="form-label">② 個人名を選択 <span class="req">必須</span></label>
-        <div id="loginStaffGrid" class="chip-grid staff-grid"></div>
+        <div id="loginStaffGrid" class="chip-grid staff-grid">
+          <button type="button" class="chip-btn" data-staff="黒川">黒川</button>
+          <button type="button" class="chip-btn" data-staff="三好">三好</button>
+          <button type="button" class="chip-btn" data-staff="寺本">寺本</button>
+          <button type="button" class="chip-btn" data-staff="橋本">橋本</button>
+          <button type="button" class="chip-btn" data-staff="和郎">和郎</button>
+          <button type="button" class="chip-btn" data-staff="智子">智子</button>
+          <button type="button" class="chip-btn" data-staff="正一">正一</button>
+          <button type="button" class="chip-btn" data-staff="みどり">みどり</button>
+          <button type="button" class="chip-btn" data-staff="谷江">谷江</button>
+          <button type="button" class="chip-btn" data-staff="BOSS">BOSS</button>
+        </div>
       </div>
 
       <div class="form-group">
@@ -45,11 +64,11 @@
       </div>
 
       <details id="apiSettingDetails" class="api-details">
-        <summary>⚙️ 初回設定（GAS URLの設定・変更）</summary>
+        <summary>初回設定（GAS URLの設定・変更）</summary>
         <div class="api-details-body">
           <label class="form-label" for="gasUrlInput">GAS ウェブアプリURL</label>
           <input id="gasUrlInput" type="url" class="input-field" placeholder="https://script.google.com/macros/s/.../exec" />
-          <p class="hint-text">※ app.js の GAS_API_URL に直接書いておくと、スタッフの入力は不要になります。</p>
+          <p class="hint-text">※ app.js の DEFAULT_GAS_API_URL に直接書いておくと、スタッフの入力は不要になります。</p>
         </div>
       </details>
 
@@ -65,7 +84,7 @@
         <span id="headerStaffName" class="user-staff-name"></span>
       </div>
       <div class="header-right">
-        <button id="refreshBtn" class="icon-btn" type="button" title="最新データ取得">🔄</button>
+        <button id="refreshBtn" class="btn-outline-sm" type="button" title="最新データ取得">更新</button>
         <button id="switchUserBtn" class="btn-outline-sm" type="button">切替</button>
       </div>
     </header>
@@ -80,19 +99,19 @@
 
         <div id="entryContainer">
           <div class="segmented-control primary-seg">
-            <button type="button" class="seg-btn active" data-entry-mode="actual">📝 実績記入</button>
-            <button type="button" class="seg-btn" data-entry-mode="target">🎯 目標記入</button>
+            <button type="button" class="seg-btn active" data-entry-mode="actual">実績記入</button>
+            <button type="button" class="seg-btn" data-entry-mode="target">目標記入</button>
           </div>
 
           <div id="entryPeriodTabs" class="segmented-control sub-seg"></div>
 
           <div class="period-nav-bar">
-            <button id="entryPrevBtn" class="nav-arrow-btn" type="button">◀</button>
+            <button id="entryPrevBtn" class="nav-arrow-btn" type="button" aria-label="前の期間">◀</button>
             <div class="period-nav-center">
               <div id="entryPeriodLabel" class="period-label"></div>
               <div id="entryPeriodSub" class="period-sub"></div>
             </div>
-            <button id="entryNextBtn" class="nav-arrow-btn" type="button">▶</button>
+            <button id="entryNextBtn" class="nav-arrow-btn" type="button" aria-label="次の期間">▶</button>
           </div>
 
           <div id="entryAutoHint" class="info-banner hidden"></div>
@@ -100,7 +119,14 @@
           <div id="entryFormArea" class="form-area"></div>
 
           <div class="sticky-save-bar">
-            <button id="saveEntryBtn" class="btn-primary btn-block" type="button">💾 この内容を保存する</button>
+            <button id="saveEntryBtn" class="btn-primary btn-block save-btn-inner" type="button">
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+                <polyline points="17 21 17 13 7 13 7 21"></polyline>
+                <polyline points="7 3 7 8 15 8"></polyline>
+              </svg>
+              <span>この内容を保存する</span>
+            </button>
           </div>
         </div>
       </section>
@@ -116,12 +142,12 @@
         <div id="summaryStoreBar" class="store-pill-bar"></div>
 
         <div class="period-nav-bar">
-          <button id="sumPrevBtn" class="nav-arrow-btn" type="button">◀</button>
+          <button id="sumPrevBtn" class="nav-arrow-btn" type="button" aria-label="前の期間">◀</button>
           <div class="period-nav-center">
             <div id="sumPeriodLabel" class="period-label"></div>
             <div id="sumPeriodSub" class="period-sub"></div>
           </div>
-          <button id="sumNextBtn" class="nav-arrow-btn" type="button">▶</button>
+          <button id="sumNextBtn" class="nav-arrow-btn" type="button" aria-label="次の期間">▶</button>
         </div>
 
         <div id="sumAccessNotice" class="info-banner hidden"></div>
@@ -136,12 +162,12 @@
         </div>
 
         <div class="period-nav-bar">
-          <button id="cmpPrevBtn" class="nav-arrow-btn" type="button">◀</button>
+          <button id="cmpPrevBtn" class="nav-arrow-btn" type="button" aria-label="前の期間">◀</button>
           <div class="period-nav-center">
             <div id="cmpPeriodLabel" class="period-label"></div>
             <div id="cmpPeriodSub" class="period-sub"></div>
           </div>
-          <button id="cmpNextBtn" class="nav-arrow-btn" type="button">▶</button>
+          <button id="cmpNextBtn" class="nav-arrow-btn" type="button" aria-label="次の期間">▶</button>
         </div>
 
         <p class="hint-text mb-8">※ 数値項目のみ表示。🟪ウェブは売上のみ掲載しています。</p>
@@ -151,12 +177,12 @@
       <!-- タブ4：年間レビュー -->
       <section id="tab-yearly" class="tab-panel">
         <div class="period-nav-bar">
-          <button id="yearPrevBtn" class="nav-arrow-btn" type="button">◀</button>
+          <button id="yearPrevBtn" class="nav-arrow-btn" type="button" aria-label="前年">◀</button>
           <div class="period-nav-center">
             <div id="yearLabel" class="period-label"></div>
             <div class="period-sub">月をタップすると月別詳細（PDCA含む）へ移動</div>
           </div>
-          <button id="yearNextBtn" class="nav-arrow-btn" type="button">▶</button>
+          <button id="yearNextBtn" class="nav-arrow-btn" type="button" aria-label="翌年">▶</button>
         </div>
 
         <div id="yearlyStoreBar" class="store-pill-bar"></div>
@@ -164,27 +190,43 @@
       </section>
     </main>
 
-    <!-- 下部ナビゲーション -->
-    <nav class="bottom-nav">
+    <!-- 下部ナビゲーション（絵文字なし・SVGラインアイコン） -->
+    <nav class="bottom-nav" aria-label="メインナビゲーション">
       <button type="button" class="nav-tab active" data-tab="entry">
-        <span class="nav-icon">📝</span>
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+        </svg>
         <span class="nav-label">記入</span>
       </button>
       <button type="button" class="nav-tab" data-tab="summary">
-        <span class="nav-icon">📊</span>
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="20" x2="18" y2="10"></line>
+          <line x1="12" y1="20" x2="12" y2="4"></line>
+          <line x1="6" y1="20" x2="6" y2="14"></line>
+          <line x1="3" y1="20" x2="21" y2="20"></line>
+        </svg>
         <span class="nav-label">ストア集計</span>
       </button>
       <button type="button" class="nav-tab" data-tab="compare">
-        <span class="nav-icon">⚖️</span>
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="7" height="16" rx="1"></rect>
+          <rect x="14" y="4" width="7" height="16" rx="1"></rect>
+        </svg>
         <span class="nav-label">ストア比較</span>
       </button>
       <button type="button" class="nav-tab" data-tab="yearly">
-        <span class="nav-icon">📅</span>
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+          <line x1="16" y1="2" x2="16" y2="6"></line>
+          <line x1="8" y1="2" x2="8" y2="6"></line>
+          <line x1="3" y1="10" x2="21" y2="10"></line>
+        </svg>
         <span class="nav-label">年間</span>
       </button>
     </nav>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

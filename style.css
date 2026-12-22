@@ -1,4 +1,4 @@
-/* バルバワークス 業務数値管理 - レスポンシブスタイル (iPhone & PC) */
+/* バルバワークス 業務数値管理 - レスポンシブスタイル (iPhone & PC / v2) */
 :root {
   --bg: #f4f6f9;
   --card: #ffffff;
@@ -92,6 +92,7 @@ html, body {
   border-radius: 10px; padding: 11px 8px; font-size: 14px; font-weight: 600;
   color: var(--text); cursor: pointer; text-align: center; transition: 0.15s;
 }
+.chip-btn:hover { border-color: #93c5fd; background: #f8fafc; }
 .chip-btn.selected {
   border-color: var(--primary); background: var(--primary-soft); color: var(--primary);
   box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.15);
@@ -120,12 +121,14 @@ textarea.input-field { min-height: 76px; resize: vertical; }
 }
 .btn-primary:active { opacity: 0.85; }
 .btn-block { width: 100%; }
+.save-btn-inner {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+}
+.btn-svg { width: 18px; height: 18px; flex-shrink: 0; }
+
 .btn-outline-sm {
   background: #fff; border: 1px solid var(--border); border-radius: 8px;
   padding: 6px 10px; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer;
-}
-.icon-btn {
-  background: transparent; border: none; font-size: 18px; cursor: pointer; padding: 4px 6px;
 }
 
 /* アプリシェル */
@@ -142,7 +145,7 @@ textarea.input-field { min-height: 76px; resize: vertical; }
 .user-staff-name { font-size: 15px; }
 .header-right { display: flex; align-items: center; gap: 6px; }
 
-.app-main { max-width: 960px; margin: 0 auto; padding: 12px 12px 90px; }
+.app-main { max-width: 960px; margin: 0 auto; padding: 12px 12px 96px; }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
@@ -235,6 +238,65 @@ textarea.input-field { min-height: 76px; resize: vertical; }
 }
 .scope-tag.staff { background: #ede9fe; color: #6d28d9; }
 
+/* 各項目上部の目標リファレンスカード */
+.field-target-box {
+  background: #f8fafc;
+  border: 1px solid #dbeafe;
+  border-left: 3.5px solid var(--primary);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 9px;
+  font-size: 12.5px;
+  color: #1e293b;
+}
+.target-ref-row {
+  display: flex; align-items: flex-start; gap: 6px; padding: 3px 0;
+}
+.target-ref-row + .target-ref-row {
+  border-top: 1px dashed #e2e8f0; margin-top: 3px; padding-top: 5px;
+}
+.target-pill {
+  flex-shrink: 0; font-size: 10.5px; font-weight: 800; padding: 1px 6px;
+  border-radius: 5px; line-height: 1.5; margin-top: 1px;
+}
+.target-pill.week { background: #dbeafe; color: #1d4ed8; }
+.target-pill.month { background: #dcfce7; color: #15803d; }
+.target-ref-body { flex: 1; min-width: 0; word-break: break-word; }
+.target-ref-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+.target-ref-today {
+  background: #fef3c7; color: #92400e; border-radius: 5px;
+  padding: 3px 6px; margin-top: 3px; font-size: 11.5px; font-weight: 600;
+}
+.target-ref-details { margin-top: 3px; }
+.target-ref-details summary { cursor: pointer; font-size: 11.5px; color: var(--primary); font-weight: 600; }
+
+/* 売上：ストア全体＋所属スタッフ別入力ブロック */
+.sales-group-box {
+  background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 10px;
+}
+.sales-store-row { margin-bottom: 10px; }
+.sales-sub-label {
+  display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 4px;
+}
+.sales-staff-grid {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+}
+@media (min-width: 540px) { .sales-staff-grid { grid-template-columns: repeat(3, 1fr); } }
+.sales-staff-cell {
+  background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px;
+}
+.sales-staff-cell label {
+  display: block; font-size: 11.5px; font-weight: 700; color: var(--muted); margin-bottom: 3px;
+}
+.sales-staff-cell input {
+  padding: 6px 8px; font-size: 15px; text-align: right; font-weight: 700;
+}
+.sales-ref-bar {
+  margin-top: 8px; padding: 6px 10px; border-radius: 7px;
+  background: #eff6ff; color: #1e40af; font-size: 12px; font-weight: 700;
+  display: flex; justify-content: space-between; align-items: center;
+}
+
 .num-input-wrap { display: flex; align-items: center; gap: 8px; }
 .num-input-wrap .input-field { text-align: right; font-weight: 700; }
 .unit-label { font-size: 14px; font-weight: 700; color: var(--muted); min-width: 24px; }
@@ -286,7 +348,7 @@ textarea.input-field { min-height: 76px; resize: vertical; }
   z-index: 90; padding: 8px 12px; background: rgba(244, 246, 249, 0.94);
   backdrop-filter: blur(6px); border-top: 1px solid var(--border);
 }
-.sticky-save-bar .btn-primary { max-width: 936px; margin: 0 auto; display: block; }
+.sticky-save-bar .btn-primary { max-width: 936px; margin: 0 auto; display: flex; }
 
 /* 集計カード */
 .kpi-card {
@@ -304,7 +366,7 @@ textarea.input-field { min-height: 76px; resize: vertical; }
 .progress-fill.warn { background: var(--warn); }
 
 .staff-mini-list { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 13px; }
-.staff-mini-row { display: flex; justify-content: space-between; padding: 2px 0; }
+.staff-mini-row { display: flex; justify-content: space-between; align-items: baseline; padding: 3px 0; gap: 8px; }
 
 /* 成る活推移バー */
 .naru-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
@@ -349,7 +411,7 @@ textarea.input-field { min-height: 76px; resize: vertical; }
   border-radius: 6px; padding: 4px 8px; font-weight: 800; font-size: 12px; cursor: pointer;
 }
 
-/* 下部ナビ */
+/* 下部ナビ（絵文字なし・SVGアイコン） */
 .bottom-nav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 100;
   height: calc(60px + var(--safe-bottom)); padding-bottom: var(--safe-bottom);
@@ -358,8 +420,10 @@ textarea.input-field { min-height: 76px; resize: vertical; }
 }
 .nav-tab {
   flex: 1; border: none; background: transparent; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 2px; cursor: pointer; color: var(--muted);
+  align-items: center; justify-content: center; gap: 3px; cursor: pointer; color: var(--muted);
+  transition: color 0.15s;
 }
+.nav-tab:hover { color: var(--text); }
 .nav-tab.active { color: var(--primary); font-weight: 800; }
-.nav-icon { font-size: 20px; line-height: 1; }
-.nav-label { font-size: 11px; }
+.nav-svg { width: 21px; height: 21px; display: block; }
+.nav-label { font-size: 11px; letter-spacing: 0.02em; }
