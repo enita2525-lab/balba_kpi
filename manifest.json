@@ -1,0 +1,9 @@
+{
+  "name": "バルバワークス 業務数値管理",
+  "short_name": "バルバ数値管理",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#1d4ed8",
+  "lang": "ja"
+}
