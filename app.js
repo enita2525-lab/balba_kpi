@@ -6,8 +6,7 @@
  * 下の DEFAULT_GAS_API_URL に貼り付けて保存してください。
  * （空欄のままでも、ログイン画面の「⚙️ 初回設定」から入力して使えます）
  */
-const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/https://script.google.com/macros/s/AKfycbxtAhM-CEsmOM7up49Hq5VdW7b9UCRYg7z8y8zZzZidohqF7CwDv5o6pxxwZLxmX8_Z/exec/exec';
-/exec';
+const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxtAhM-CEsmOM7up49Hq5VdW7b9UCRYg7z8y8zZzZidohqF7CwDv5o6pxxwZLxmX8_Z/exec';
 
 const STORAGE_AUTH_KEY = 'balba_kpi_auth_v1';
 const STORAGE_URL_KEY = 'balba_kpi_gas_url_v1';
