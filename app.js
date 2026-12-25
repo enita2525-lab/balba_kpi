@@ -1,11 +1,11 @@
 /**
- * バルバワークス 業務数値管理システム v2.4 — フロントエンド (app.js)
+ * バルバワークス 業務数値管理システム v2.5 — フロントエンド (app.js)
  *
  * 【最初に設定する場所】
  * 下の DEFAULT_GAS_API_URL に、Google Apps Script をウェブアプリとしてデプロイした際の
  * URL（末尾が /exec のもの）を貼り付けて GitHub Pages にアップロードしてください。
  */
-const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbwp7Nu7_HdSDk2PT5tnGb9nnup258mzvaI4yXxBTGQObaW00Pk9gUdKTedOCPLt-Hy2/exec';
+const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbwrBaxPtfdfmeggMRPbDvb2pbb2o0SAH_jvi4iQeq4pV3yMEr-b4wwy0shMhg-mrlpr/exec';
 
 const STORAGE_KEYS = {
   API_URL: 'balba_kpi_v2_api_url',
@@ -131,6 +131,7 @@ const state = {
   inputTargets: [],
   inputCallEvents: [],
   inputWeekCallSummary: null,
+  inputMonthSalesProgress: null,
 
   // 目標設定状態
   targetPeriod: 'week', // week | month
@@ -496,7 +497,7 @@ function initLoginScreen() {
     showLoading('認証・マスタ読み込み中...');
     try {
       const res = await apiCall('bootstrap');
-      state.config = res.config;
+      state.config = ensureConfigV25(res.config);
       state.items = ensureVirtualItems((res.items || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order)));
       state.targets = ensureVirtualTargets((res.targets || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order)));
 
@@ -522,7 +523,7 @@ function initLoginScreen() {
     showLoading('セッション復元中...');
     apiCall('bootstrap')
       .then(res => {
-        state.config = res.config;
+        state.config = ensureConfigV25(res.config);
         state.items = ensureVirtualItems((res.items || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order)));
         state.targets = ensureVirtualTargets((res.targets || []).sort((a, b) => Number(a.sort_order) - Number(b.sort_order)));
         enterApp();
@@ -784,6 +785,7 @@ async function loadInputTab() {
     state.inputTargets = res.targets || [];
     state.inputCallEvents = res.callEvents || [];
     state.inputWeekCallSummary = res.weekCallSummary || null;
+    state.inputMonthSalesProgress = res.monthSalesProgress || null;
     renderInputForm();
     document.getElementById('inputSaveStatus').textContent = '読み込み完了';
   } catch (err) {
@@ -793,44 +795,270 @@ async function loadInputTab() {
   }
 }
 
-function ensureVirtualItems(items) {
-  const list = Array.isArray(items) ? items.slice() : [];
-  const hasWeekSum = list.some(it => it.item_id === 'call_week_summary');
-  if (!hasWeekSum) {
-    // 旧マスタ(v2.1/v2.2)互換: call_result の直後に仮想項目として自動挿入
-    const idx = list.findIndex(it => it.item_id === 'call_result');
-    const virtualItem = {
-      item_id: 'call_week_summary',
-      sort_order: idx >= 0 ? Number(list[idx].sort_order) + 0.5 : 7,
-      category: '行コール',
-      item_name: '週次行コールまとめ',
-      input_type: 'call_week_summary',
-      unit: '人',
-      scope_store: true,
-      scope_staff: true,
-      in_day: false,
-      in_week: true,
-      in_month: false,
-      show_day: false,
-      show_week: true,
-      show_month: true,
-      agg_week: 'call_week_summary',
-      agg_month: 'call_week_summary',
-      web_target: false,
-      note: '週記入（自動集計）。その週(金〜木)の行コール実施人数のスタッフ毎積算とイベント毎の最終人数を表示'
-    };
-    if (idx >= 0) {
-      list.splice(idx + 1, 0, virtualItem);
-    } else {
-      list.push(virtualItem);
+function ensureConfigV25(cfg) {
+  const out = Object.assign({}, cfg || {});
+  const defaultVisits = [
+    '男性新規顧客', '男性新規購入顧客', '男性流動顧客', '男性レギュラー顧客', '男性固定レーサー顧客', '男性固定レイダー顧客', '男性固定ライダー顧客',
+    '女性新規顧客', '女性新規購入顧客', '女性流動顧客', '女性レギュラー顧客', '女性固定レーサー顧客', '女性固定レイダー顧客', '女性固定ライダー顧客'
+  ];
+  const defaultSegs = [
+    '新規顧客', '新規購入顧客', '流動顧客', 'レギュラー顧客', '固定レーサー顧客', '固定レイダー顧客', '固定ライダー顧客'
+  ];
+
+  let vg = Array.isArray(out.visitGenders) ? out.visitGenders.slice() : [];
+  if (!vg.length) {
+    vg = defaultVisits;
+  } else {
+    if (!vg.includes('男性レギュラー顧客')) {
+      const idx = vg.indexOf('男性流動顧客');
+      if (idx >= 0) vg.splice(idx + 1, 0, '男性レギュラー顧客');
+      else vg.push('男性レギュラー顧客');
+    }
+    if (!vg.includes('女性レギュラー顧客')) {
+      const idx = vg.indexOf('女性流動顧客');
+      if (idx >= 0) vg.splice(idx + 1, 0, '女性レギュラー顧客');
+      else vg.push('女性レギュラー顧客');
     }
   }
+  out.visitGenders = vg;
+
+  let seg = Array.isArray(out.customerSegments) ? out.customerSegments.slice() : [];
+  if (!seg.length) {
+    seg = defaultSegs;
+  } else if (!seg.includes('レギュラー顧客')) {
+    const idx = seg.indexOf('流動顧客');
+    if (idx >= 0) seg.splice(idx + 1, 0, 'レギュラー顧客');
+    else seg.push('レギュラー顧客');
+  }
+  out.customerSegments = seg;
+  return out;
+}
+
+function calcAreaFollowerRate(totalVal, areaVal) {
+  const t = Number(totalVal);
+  const a = Number(areaVal);
+  if (!t || isNaN(t) || t <= 0 || areaVal === '' || areaVal === null || areaVal === undefined || isNaN(a)) {
+    return null;
+  }
+  return ((a / t) * 100).toFixed(1);
+}
+
+function parseSalesGoalRecord(storeRec) {
+  if (!storeRec) {
+    return {
+      mustReach: '',
+      satisfaction: '',
+      carryover: '',
+      goalMustReach: '',
+      goalSatisfaction: '',
+      staffTotal: '',
+      staffs: {},
+      other: '',
+      hasAny: false
+    };
+  }
+  const det = parseJsonSafe(storeRec.detail_json, {}) || {};
+  const hasNewSchema = det.mustReach !== undefined || det.satisfaction !== undefined || det.carryover !== undefined;
+
+  const toNumOrEmpty = (v) => (v === '' || v === null || v === undefined || isNaN(Number(v))) ? '' : Number(v);
+
+  let mustReach = hasNewSchema ? toNumOrEmpty(det.mustReach) : toNumOrEmpty(storeRec.total_number);
+  let satisfaction = hasNewSchema ? toNumOrEmpty(det.satisfaction) : toNumOrEmpty(storeRec.total_number_2);
+  let carryover = hasNewSchema ? toNumOrEmpty(det.carryover) : '';
+  const staffs = (det && typeof det.staffs === 'object' && det.staffs) ? det.staffs : {};
+  const other = toNumOrEmpty(det.other);
+  const staffTotal = det.staffTotal !== undefined ? toNumOrEmpty(det.staffTotal) : '';
+
+  const carryN = carryover === '' ? 0 : carryover;
+  const goalMustReach = mustReach !== '' ? (mustReach + carryN) : '';
+  const goalSatisfaction = satisfaction !== '' ? (satisfaction + carryN) : '';
+  const hasAny = mustReach !== '' || satisfaction !== '' || carryover !== '' || staffTotal !== '';
+
+  return {
+    mustReach,
+    satisfaction,
+    carryover,
+    goalMustReach,
+    goalSatisfaction,
+    staffTotal,
+    staffs,
+    other,
+    hasAny
+  };
+}
+
+function ensureVirtualItems(items) {
+  const list = Array.isArray(items) ? items.map(it => Object.assign({}, it)) : [];
+
+  const ensureById = (itemObj, afterId) => {
+    if (list.some(it => it.item_id === itemObj.item_id)) return;
+    const idx = afterId ? list.findIndex(it => it.item_id === afterId) : -1;
+    if (idx >= 0) {
+      itemObj.sort_order = Number(list[idx].sort_order) + 0.1;
+      list.splice(idx + 1, 0, itemObj);
+    } else {
+      const maxS = list.reduce((m, x) => Math.max(m, Number(x.sort_order) || 0), 0);
+      itemObj.sort_order = maxS + 1;
+      list.push(itemObj);
+    }
+  };
+
+  // v2.3: 週次行コールまとめ
+  ensureById({
+    item_id: 'call_week_summary',
+    category: '行コール',
+    item_name: '週次行コールまとめ',
+    input_type: 'call_week_summary',
+    unit: '人',
+    scope_store: true,
+    scope_staff: true,
+    in_day: false,
+    in_week: true,
+    in_month: false,
+    show_day: false,
+    show_week: true,
+    show_month: true,
+    agg_week: 'call_week_summary',
+    agg_month: 'call_week_summary',
+    web_target: false,
+    note: '週記入（自動集計）。その週(金〜木)の行コール実施人数のスタッフ毎積算とイベント毎の最終人数を表示'
+  }, 'call_result');
+
+  // v2.5: 日次クレームPDCA（週・月まとめにも対応）
+  ensureById({
+    item_id: 'claim_pdca',
+    category: 'クレーム',
+    item_name: 'PDCA',
+    input_type: 'text',
+    unit: '',
+    scope_store: true,
+    scope_staff: false,
+    in_day: true,
+    in_week: true,
+    in_month: true,
+    show_day: true,
+    show_week: true,
+    show_month: true,
+    agg_week: 'list',
+    agg_month: 'list',
+    web_target: false,
+    note: '日・週・月記入'
+  }, 'claim_content');
+
+  // v2.5: 週・月まとめPDCAが無いカテゴリーへ自動補完
+  ensureById({
+    item_id: 'sales_pdca',
+    category: '売上',
+    item_name: 'PDCA',
+    input_type: 'text',
+    unit: '',
+    scope_store: true,
+    scope_staff: false,
+    in_day: false,
+    in_week: true,
+    in_month: true,
+    show_day: false,
+    show_week: true,
+    show_month: true,
+    agg_week: 'list',
+    agg_month: 'list',
+    web_target: true,
+    note: '週・月まとめPDCA'
+  }, 'sales_profit_rate');
+
+  ensureById({
+    item_id: 'visit_pdca',
+    category: '来店',
+    item_name: 'PDCA',
+    input_type: 'text',
+    unit: '',
+    scope_store: true,
+    scope_staff: false,
+    in_day: false,
+    in_week: true,
+    in_month: true,
+    show_day: false,
+    show_week: true,
+    show_month: true,
+    agg_week: 'list',
+    agg_month: 'list',
+    web_target: false,
+    note: '週・月まとめPDCA'
+  }, 'visit_gender');
+
+  ensureById({
+    item_id: 'storecon_pdca',
+    category: 'ストコン',
+    item_name: 'PDCA',
+    input_type: 'text',
+    unit: '',
+    scope_store: true,
+    scope_staff: false,
+    in_day: false,
+    in_week: true,
+    in_month: true,
+    show_day: false,
+    show_week: true,
+    show_month: true,
+    agg_week: 'list',
+    agg_month: 'list',
+    web_target: false,
+    note: '週・月まとめPDCA'
+  }, 'storecon_other');
+
+  ensureById({
+    item_id: 'acc_pdca',
+    category: '会計',
+    item_name: 'PDCA',
+    input_type: 'text',
+    unit: '',
+    scope_store: true,
+    scope_staff: false,
+    in_day: false,
+    in_week: true,
+    in_month: true,
+    show_day: false,
+    show_week: true,
+    show_month: true,
+    agg_week: 'list',
+    agg_month: 'list',
+    web_target: false,
+    note: '週・月まとめPDCA'
+  }, 'acc_cash');
+
+  // 既存PDCA項目をすべて週次・月次まとめPDCA対応へ自動正規化（成る活PDCAは日次も有効化）
+  list.forEach(it => {
+    if (it.item_id === 'narukatsu_pdca') {
+      it.in_day = true;
+      it.in_week = true;
+      it.in_month = true;
+      it.show_day = true;
+      it.show_week = true;
+      it.show_month = true;
+    } else if (String(it.item_id || '').endsWith('_pdca')) {
+      it.in_week = true;
+      it.in_month = true;
+      it.show_week = true;
+      it.show_month = true;
+      if (it.item_id === 'sns_pdca') it.show_day = true;
+    }
+  });
+
   return list;
 }
 
 function ensureVirtualTargets(targets) {
-  // v2.4互換: 発注金額目安(t_acc_order)を除外し、在庫金額目標(t_acc_inventory)を保証する
-  const list = (Array.isArray(targets) ? targets : []).filter(t => t.target_id !== 't_acc_order');
+  // v2.4/v2.5互換: 発注金額目安(t_acc_order)を除外し、在庫金額目標(t_acc_inventory)と売上目標(満足/必達/繰越)を保証する
+  const list = (Array.isArray(targets) ? targets : [])
+    .filter(t => t.target_id !== 't_acc_order')
+    .map(t => {
+      const copy = Object.assign({}, t);
+      if (copy.target_id === 't_sales_total') {
+        copy.ui_type = 'sales_goal_targets';
+      }
+      return copy;
+    });
+
   const hasInv = list.some(t => t.target_id === 't_acc_inventory');
   if (!hasInv) {
     const maxSort = list.reduce((m, t) => Math.max(m, Number(t.sort_order) || 0), 0);
@@ -922,6 +1150,51 @@ function buildTargetAboveHtml(category) {
       return;
     }
 
+    // 売上目標（必達・満足・繰越＋当月累計進捗）
+    if (tDef.ui_type === 'sales_goal_targets' || tDef.target_id === 't_sales_total') {
+      const renderSalesLine = (list, lbl, showProgress) => {
+        if (!list.length) return;
+        const sRec = list.find(r => !r.staff) || list[0];
+        const sg = parseSalesGoalRecord(sRec);
+        const staffChips = list.filter(r => r.staff && r.total_number !== '').map(r => `${r.staff}: ${fmtYen(r.total_number)}`);
+        const parts = [];
+        if (sg.mustReach !== '') parts.push(`必達 <strong>${fmtYen(sg.mustReach)}</strong>`);
+        if (sg.satisfaction !== '') parts.push(`満足 <strong>${fmtYen(sg.satisfaction)}</strong>`);
+        if (sg.carryover !== '' && sg.carryover !== 0) parts.push(`繰越 <strong>${fmtYen(sg.carryover)}</strong>`);
+        if (!parts.length && sg.staffTotal !== '') parts.push(`ストア合計 <strong>${fmtYen(sg.staffTotal)}</strong>`);
+        let goalLine = '';
+        if (sg.carryover !== '' && sg.carryover !== 0) {
+          const gParts = [];
+          if (sg.goalMustReach !== '') gParts.push(`必達+繰越 <strong>${fmtYen(sg.goalMustReach)}</strong>`);
+          if (sg.goalSatisfaction !== '') gParts.push(`満足+繰越 <strong>${fmtYen(sg.goalSatisfaction)}</strong>`);
+          if (gParts.length) goalLine = `<div>　└ ゴール合計：${gParts.join(' ／ ')}</div>`;
+        }
+        let progLine = '';
+        if (showProgress && state.inputMonthSalesProgress) {
+          const cur = Number(state.inputMonthSalesProgress.upToDate) || 0;
+          const baseG = sg.carryover && sg.goalMustReach !== '' ? sg.goalMustReach : (sg.mustReach !== '' ? sg.mustReach : sg.satisfaction);
+          const pct = (baseG && Number(baseG) > 0) ? `（達成率 ${Math.round((cur / Number(baseG)) * 100)}%）` : '';
+          progLine = `<div>　└ 当月売上進捗（対象日まで）：<strong>${fmtYen(cur)}</strong>${pct}</div>`;
+        }
+        lines.push(`
+          <div><strong>[${lbl}] 売上目標</strong>：${parts.length ? parts.join(' ／ ') : '未設定'}</div>
+          ${goalLine}
+          ${progLine}
+          ${staffChips.length ? `<div class="target-chip-row">${staffChips.map(c => `<span class="target-chip">${escHtml(c)}</span>`).join('')}</div>` : ''}
+        `);
+      };
+      if (state.inputPeriod === 'day') {
+        renderSalesLine(mRecs, '月目標', true);
+        renderSalesLine(wRecs, '週目標', false);
+      } else if (state.inputPeriod === 'week') {
+        renderSalesLine(wRecs, '週目標', false);
+        renderSalesLine(mRecs, '月目標', true);
+      } else {
+        renderSalesLine(mRecs, '月目標', true);
+      }
+      return;
+    }
+
     if (!recList.length) return;
     const storeRec = recList.find(r => !r.staff) || recList[0];
     const detail = parseJsonSafe(storeRec.detail_json, null);
@@ -966,6 +1239,17 @@ function buildTargetAboveHtml(category) {
           <div><strong>[月目標連携] 該当期間のイベント＆行コール予定</strong></div>
           ${buildCallEventsScheduleChipsHtml(relevant, state.inputDate)}
         `);
+      }
+    }
+  }
+
+  if (category === 'SNS') {
+    const fRec = state.inputTargets.find(r => r.target_id === 't_sns_followers' && r.period_type === 'month' && !r.staff);
+    const aRec = state.inputTargets.find(r => r.target_id === 't_sns_area_followers' && r.period_type === 'month' && !r.staff);
+    if (fRec && aRec) {
+      const rate = calcAreaFollowerRate(fRec.total_number, aRec.total_number);
+      if (rate !== null) {
+        lines.push(`<div><strong>[月目標] 目標エリアフォロワー割合（自動算出）</strong>：<strong>${rate}%</strong></div>`);
       }
     }
   }
@@ -1731,17 +2015,20 @@ function renderSingleInputItem(it) {
     `;
   }
 
-  // 4. 12区分 / 6区分
+  // 4. 男女顧客区分(14区分) / 顧客種別(7区分)
   if (type === 'split_12' || type === 'split_6') {
     const labels = type === 'split_12'
       ? (state.config.visitGenders || [])
       : (state.config.customerSegments || []);
     const rec = findActual(it.item_id, '');
     const savedMap = parseJsonSafe(rec && rec.detail_value, {});
-    let total = 0;
+    let total = 0, maleSum = 0, femaleSum = 0;
     const boxes = labels.map(lbl => {
       const val = savedMap[lbl] !== undefined ? savedMap[lbl] : '';
-      total += Number(val) || 0;
+      const n = Number(val) || 0;
+      total += n;
+      if (lbl.startsWith('男性')) maleSum += n;
+      if (lbl.startsWith('女性')) femaleSum += n;
       return `
         <div class="mini-field">
           <label>${escHtml(lbl)}</label>
@@ -1752,6 +2039,9 @@ function renderSingleInputItem(it) {
         </div>
       `;
     }).join('');
+    const genderSub = type === 'split_12'
+      ? `<span>男性：<strong class="js-split-male">${fmtNum(maleSum)}</strong>人 ／ 女性：<strong class="js-split-female">${fmtNum(femaleSum)}</strong>人 ／ </span>`
+      : '';
     return `
       <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="${escHtml(type)}">
         <div class="item-head">
@@ -1760,7 +2050,7 @@ function renderSingleInputItem(it) {
             ${noteHtml}
           </div>
           <div class="auto-sum-bar">
-            <span>合計：</span>
+            ${genderSub}<span>合計：</span>
             <span class="auto-sum-val js-split-total" data-item-id="${escHtml(it.item_id)}">${fmtNum(total)}</span>
             <span>${escHtml(it.unit)}</span>
           </div>
@@ -1770,11 +2060,23 @@ function renderSingleInputItem(it) {
     `;
   }
 
-  // 5. 単一数値・パーセント
+  // 5. 単一数値・パーセント（SNSエリアフォロワー数にはエリア割合％の自動算出バーを付与）
   if (type === 'number' || type === 'percent') {
     const rec = findActual(it.item_id, '');
     const val = rec && rec.num_value !== '' ? rec.num_value : '';
     const step = type === 'percent' ? '0.1' : '1';
+    let ratioBannerHtml = '';
+    if (it.item_id === 'sns_area_followers') {
+      const fRec = findActual('sns_followers', '');
+      const fVal = fRec && fRec.num_value !== '' ? fRec.num_value : '';
+      const rate = calcAreaFollowerRate(fVal, val);
+      ratioBannerHtml = `
+        <div class="sns-ratio-banner">
+          <span>エリアフォロワー割合（自動算出：エリアフォロワー数 ÷ フォロワー数）</span>
+          <span class="sns-ratio-val js-sns-actual-ratio">${rate !== null ? rate + '%' : '-'}</span>
+        </div>
+      `;
+    }
     return `
       <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="${escHtml(type)}">
         <div class="item-head">
@@ -1787,22 +2089,33 @@ function renderSingleInputItem(it) {
           <input type="number" step="${step}" inputmode="decimal" class="js-simple-num" data-item-id="${escHtml(it.item_id)}" value="${escHtml(val)}" placeholder="0" />
           <span class="unit-tag">${escHtml(it.unit)}</span>
         </div>
+        ${ratioBannerHtml}
       </div>
     `;
   }
 
-  // 6. テキスト
+  // 6. テキスト（週次・月次のまとめPDCAはバッジ＆プレースホルダを明示）
   const rec = findActual(it.item_id, '');
   const txt = rec ? (rec.detail_value || '') : '';
+  const isPdca = String(it.item_id || '').endsWith('_pdca');
+  let periodBadge = '';
+  let placeholder = `${it.item_name}を記入`;
+  if (isPdca && state.inputPeriod === 'week') {
+    periodBadge = '<span class="badge badge-teal">週次まとめPDCA</span>';
+    placeholder = `この週（金〜木）の${it.category}まとめPDCAを記入`;
+  } else if (isPdca && state.inputPeriod === 'month') {
+    periodBadge = '<span class="badge badge-info">月次まとめPDCA</span>';
+    placeholder = `この月の${it.category}まとめPDCAを記入`;
+  }
   return `
     <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="text">
       <div class="item-head">
         <div>
-          <div class="item-label">${escHtml(it.item_name)}</div>
+          <div class="item-label">${escHtml(it.item_name)} ${periodBadge}</div>
           ${noteHtml}
         </div>
       </div>
-      <textarea class="js-simple-text" data-item-id="${escHtml(it.item_id)}" placeholder="${escHtml(it.item_name)}を記入">${escHtml(txt)}</textarea>
+      <textarea class="js-simple-text" data-item-id="${escHtml(it.item_id)}" placeholder="${escHtml(placeholder)}">${escHtml(txt)}</textarea>
     </div>
   `;
 }
@@ -2008,9 +2321,29 @@ function bindDynamicInputEvents(container) {
     if (t.classList.contains('js-split-num')) {
       const id = t.dataset.itemId;
       const blk = container.querySelector(`[data-item-block="${id}"]`);
-      let sum = 0;
-      blk.querySelectorAll('.js-split-num').forEach(inp => sum += Number(inp.value) || 0);
+      let sum = 0, maleSum = 0, femaleSum = 0;
+      blk.querySelectorAll('.js-split-num').forEach(inp => {
+        const n = Number(inp.value) || 0;
+        const lbl = inp.dataset.label || '';
+        sum += n;
+        if (lbl.startsWith('男性')) maleSum += n;
+        if (lbl.startsWith('女性')) femaleSum += n;
+      });
       blk.querySelector('.js-split-total').textContent = fmtNum(sum);
+      const mEl = blk.querySelector('.js-split-male');
+      const fEl = blk.querySelector('.js-split-female');
+      if (mEl) mEl.textContent = fmtNum(maleSum);
+      if (fEl) fEl.textContent = fmtNum(femaleSum);
+    }
+
+    if (t.classList.contains('js-simple-num') && (t.dataset.itemId === 'sns_followers' || t.dataset.itemId === 'sns_area_followers')) {
+      const fInp = container.querySelector('.js-simple-num[data-item-id="sns_followers"]');
+      const aInp = container.querySelector('.js-simple-num[data-item-id="sns_area_followers"]');
+      const ratioEl = container.querySelector('.js-sns-actual-ratio');
+      if (ratioEl && fInp && aInp) {
+        const rate = calcAreaFollowerRate(fInp.value, aInp.value);
+        ratioEl.textContent = rate !== null ? rate + '%' : '-';
+      }
     }
 
     if (t.classList.contains('js-row-field')) {
@@ -2474,10 +2807,95 @@ function renderTargetForm() {
 }
 
 function renderSingleTargetDef(t) {
-  // 旧マスタ互換：t_call_result なら強制的に call_event_targets UIを使用
-  const ui = (t.target_id === 't_call_result') ? 'call_event_targets' : t.ui_type;
+  // 旧マスタ互換
+  let ui = t.ui_type;
+  if (t.target_id === 't_call_result') ui = 'call_event_targets';
+  if (t.target_id === 't_sales_total') ui = 'sales_goal_targets';
   const cfg = parseJsonSafe(t.config_json, {});
   const noteHtml = t.note ? `<span class="item-note">${escHtml(t.note)}</span>` : '';
+
+  // 売上目標（必達目標・満足目標・繰越金額＋スタッフ別売上目標）
+  if (ui === 'sales_goal_targets') {
+    const staffs = getStoreStaffs(state.store);
+    const storeRec = findSavedTarget(t.target_id, '');
+    const sg = parseSalesGoalRecord(storeRec);
+    let staffSum = Number(sg.other) || 0;
+
+    const boxes = staffs.map(st => {
+      const r = findSavedTarget(t.target_id, st);
+      const val = r && r.total_number !== '' ? r.total_number : '';
+      staffSum += Number(val) || 0;
+      return `
+        <div class="mini-field">
+          <label>${escHtml(st)}</label>
+          <div class="input-with-unit">
+            <input type="number" inputmode="numeric" class="js-t-staff-num" data-target-id="${escHtml(t.target_id)}" data-staff="${escHtml(st)}" value="${escHtml(val)}" placeholder="0" />
+            <span class="unit-tag">${escHtml(t.unit)}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const goalMustTxt = sg.goalMustReach !== '' ? fmtYen(sg.goalMustReach) : '-';
+    const goalSatTxt = sg.goalSatisfaction !== '' ? fmtYen(sg.goalSatisfaction) : '-';
+
+    return `
+      <div class="item-block" data-target-block="${escHtml(t.target_id)}" data-ui-type="sales_goal_targets">
+        <div class="item-head">
+          <div><div class="item-label">${escHtml(t.item_name)}</div>${noteHtml}</div>
+          <div class="auto-sum-bar">
+            <span>スタッフ合計：<strong class="js-t-staff-total">${fmtNum(staffSum)}</strong>円</span>
+          </div>
+        </div>
+
+        <div class="sales-goal-box">
+          <div style="font-size:12px;font-weight:800;color:var(--navy-soft);">① ストア売上目標（必達／満足／繰越）</div>
+          <div class="sales-goal-grid">
+            <div class="mini-field">
+              <label>必達目標（円）</label>
+              <div class="input-with-unit">
+                <input type="number" inputmode="numeric" class="js-t-sales-must" value="${escHtml(sg.mustReach)}" placeholder="例：8000000" />
+                <span class="unit-tag">円</span>
+              </div>
+            </div>
+            <div class="mini-field">
+              <label>満足目標（円）</label>
+              <div class="input-with-unit">
+                <input type="number" inputmode="numeric" class="js-t-sales-sat" value="${escHtml(sg.satisfaction)}" placeholder="例：9000000" />
+                <span class="unit-tag">円</span>
+              </div>
+            </div>
+            <div class="mini-field">
+              <label>繰越金額（円）</label>
+              <div class="input-with-unit">
+                <input type="number" inputmode="numeric" class="js-t-sales-carry" value="${escHtml(sg.carryover)}" placeholder="0（繰越がある場合）" />
+                <span class="unit-tag">円</span>
+              </div>
+            </div>
+          </div>
+          <div class="sales-goal-calc-bar">
+            <div>
+              <span>ゴール合計（必達＋繰越）：<strong class="js-t-sales-goal-must">${goalMustTxt}</strong></span>
+              <span style="margin-left:12px;">（満足＋繰越）：<strong class="js-t-sales-goal-sat">${goalSatTxt}</strong></span>
+            </div>
+            <button type="button" class="btn-mini-link js-copy-staff-to-must">スタッフ合計を必達目標に反映</button>
+          </div>
+        </div>
+
+        <div style="font-size:12px;font-weight:800;color:var(--navy-soft);margin-bottom:8px;">② スタッフ別売上目標</div>
+        <div class="staff-num-grid">
+          ${boxes}
+          <div class="mini-field">
+            <label>店舗共通 / その他</label>
+            <div class="input-with-unit">
+              <input type="number" inputmode="numeric" class="js-t-staff-other" data-target-id="${escHtml(t.target_id)}" value="${escHtml(sg.other)}" placeholder="0" />
+              <span class="unit-tag">${escHtml(t.unit)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   if (ui === 'staff_number') {
     const staffs = getStoreStaffs(state.store);
@@ -2636,13 +3054,26 @@ function renderSingleTargetDef(t) {
   }
   const val = rec && rec.total_number !== '' ? rec.total_number : '';
   const step = ui === 'simple_percent' ? '0.1' : '1';
+  let snsTargetRatioHtml = '';
+  if (t.target_id === 't_sns_area_followers') {
+    const fRec = findSavedTarget('t_sns_followers', '');
+    const fVal = fRec && fRec.total_number !== '' ? fRec.total_number : '';
+    const rate = calcAreaFollowerRate(fVal, val);
+    snsTargetRatioHtml = `
+      <div class="sns-ratio-banner">
+        <span>目標エリアフォロワー割合（自動算出）</span>
+        <span class="sns-ratio-val js-sns-target-ratio">${rate !== null ? rate + '%' : '-'}</span>
+      </div>
+    `;
+  }
   return `
     <div class="item-block" data-target-block="${escHtml(t.target_id)}" data-ui-type="${escHtml(ui)}">
       <div class="item-head"><div><div class="item-label">${escHtml(t.item_name)}</div>${noteHtml}</div></div>
       <div class="input-with-unit" style="max-width:260px;">
-        <input type="number" step="${step}" inputmode="decimal" class="js-t-simple-num" value="${escHtml(val)}" placeholder="0" />
+        <input type="number" step="${step}" inputmode="decimal" class="js-t-simple-num" data-target-id="${escHtml(t.target_id)}" value="${escHtml(val)}" placeholder="0" />
         <span class="unit-tag">${escHtml(t.unit)}</span>
       </div>
+      ${snsTargetRatioHtml}
     </div>
   `;
 }
@@ -2731,10 +3162,30 @@ function bindTargetFormEvents(container) {
     if (!blk) return;
     const ui = blk.dataset.uiType;
 
-    if (ui === 'staff_number') {
+    if (ui === 'sales_goal_targets') {
       let sum = 0;
       blk.querySelectorAll('.js-t-staff-num, .js-t-staff-other').forEach(inp => sum += Number(inp.value) || 0);
       blk.querySelector('.js-t-staff-total').textContent = fmtNum(sum);
+      const mRaw = (blk.querySelector('.js-t-sales-must') || {}).value || '';
+      const sRaw = (blk.querySelector('.js-t-sales-sat') || {}).value || '';
+      const cRaw = (blk.querySelector('.js-t-sales-carry') || {}).value || '';
+      const cVal = cRaw.trim() === '' ? 0 : (Number(cRaw) || 0);
+      const gmEl = blk.querySelector('.js-t-sales-goal-must');
+      const gsEl = blk.querySelector('.js-t-sales-goal-sat');
+      if (gmEl) gmEl.textContent = mRaw.trim() !== '' ? fmtYen((Number(mRaw) || 0) + cVal) : '-';
+      if (gsEl) gsEl.textContent = sRaw.trim() !== '' ? fmtYen((Number(sRaw) || 0) + cVal) : '-';
+    } else if (ui === 'staff_number') {
+      let sum = 0;
+      blk.querySelectorAll('.js-t-staff-num, .js-t-staff-other').forEach(inp => sum += Number(inp.value) || 0);
+      blk.querySelector('.js-t-staff-total').textContent = fmtNum(sum);
+    } else if (t.classList.contains('js-t-simple-num') && (t.dataset.targetId === 't_sns_followers' || t.dataset.targetId === 't_sns_area_followers')) {
+      const fInp = container.querySelector('.js-t-simple-num[data-target-id="t_sns_followers"]');
+      const aInp = container.querySelector('.js-t-simple-num[data-target-id="t_sns_area_followers"]');
+      const ratioEl = container.querySelector('.js-sns-target-ratio');
+      if (ratioEl && fInp && aInp) {
+        const rate = calcAreaFollowerRate(fInp.value, aInp.value);
+        ratioEl.textContent = rate !== null ? rate + '%' : '-';
+      }
     } else if (ui === 'narukatsu_area_target') {
       let ws = 0, es = 0;
       blk.querySelectorAll('.js-t-naru-w').forEach(inp => ws += Number(inp.value) || 0);
@@ -2753,6 +3204,20 @@ function bindTargetFormEvents(container) {
   });
 
   container.addEventListener('click', (e) => {
+    const copyStaffBtn = e.target.closest('.js-copy-staff-to-must');
+    if (copyStaffBtn) {
+      const blk = copyStaffBtn.closest('[data-target-block]');
+      let sum = 0;
+      blk.querySelectorAll('.js-t-staff-num, .js-t-staff-other').forEach(inp => sum += Number(inp.value) || 0);
+      const mustInp = blk.querySelector('.js-t-sales-must');
+      if (mustInp) {
+        mustInp.value = sum > 0 ? sum : '';
+        mustInp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      showToast('スタッフ目標合計を必達目標に反映しました');
+      return;
+    }
+
     const addBtn = e.target.closest('.js-t-add-row');
     if (addBtn) {
       const blk = addBtn.closest('[data-target-block]');
@@ -2813,6 +3278,52 @@ async function handleSaveTargets() {
     const targetId = blk.dataset.targetBlock;
     const ui = blk.dataset.uiType;
     const base = { period_type: periodType, period_key: periodKey, store: state.store, target_id: targetId };
+
+    if (ui === 'sales_goal_targets') {
+      let staffSum = 0;
+      const staffMap = {};
+      blk.querySelectorAll('.js-t-staff-num').forEach(inp => {
+        const st = inp.dataset.staff;
+        const raw = inp.value.trim();
+        const num = raw === '' ? '' : Number(raw);
+        if (num !== '') staffSum += num;
+        staffMap[st] = num;
+        records.push(Object.assign({}, base, { staff: st, total_number: num, total_number_2: '', detail_json: '', memo: '' }));
+      });
+      const otherRaw = blk.querySelector('.js-t-staff-other').value.trim();
+      const otherNum = otherRaw === '' ? '' : Number(otherRaw);
+      if (otherNum !== '') staffSum += otherNum;
+
+      const mustRaw = blk.querySelector('.js-t-sales-must').value.trim();
+      const satRaw = blk.querySelector('.js-t-sales-sat').value.trim();
+      const carryRaw = blk.querySelector('.js-t-sales-carry').value.trim();
+      const mustNum = mustRaw === '' ? '' : Number(mustRaw);
+      const satNum = satRaw === '' ? '' : Number(satRaw);
+      const carryNum = carryRaw === '' ? '' : Number(carryRaw);
+      const cVal = carryNum === '' ? 0 : carryNum;
+
+      const hasStaff = Object.values(staffMap).some(v => v !== '') || otherNum !== '';
+      const hasAny = hasStaff || mustNum !== '' || satNum !== '' || carryNum !== '';
+      const primaryNum = mustNum !== '' ? mustNum : (satNum !== '' ? satNum : (hasStaff ? staffSum : ''));
+
+      records.push(Object.assign({}, base, {
+        staff: '',
+        total_number: hasAny ? primaryNum : '',
+        total_number_2: satNum !== '' ? satNum : '',
+        detail_json: hasAny ? JSON.stringify({
+          mustReach: mustNum,
+          satisfaction: satNum,
+          carryover: carryNum,
+          goalMustReach: mustNum !== '' ? (mustNum + cVal) : '',
+          goalSatisfaction: satNum !== '' ? (satNum + cVal) : '',
+          staffs: staffMap,
+          other: otherNum,
+          staffTotal: hasStaff ? staffSum : ''
+        }) : '',
+        memo: ''
+      }));
+      return;
+    }
 
     if (ui === 'staff_number') {
       let total = 0;
@@ -3118,6 +3629,7 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
 
   const salesAct = sumStoreItem(actuals, 'sales_total');
   const salesT = findT('t_sales_total');
+  const salesGoal = parseSalesGoalRecord(salesT);
   const callAct = sumStoreItem(actuals, 'call_count');
   const callT = findT('t_call_count');
   const monoKAct = sumStoreItem(actuals, 'mono_kobetsu_amount');
@@ -3131,13 +3643,25 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
   const naruT = findT('t_narukatsu');
   const evSummary = buildEventParticipantsSummary(periodType, periodKey, actuals, callEvents);
 
+  const salesGoalLines = [];
+  if (salesGoal.mustReach !== '') salesGoalLines.push(`必達 ${fmtYen(salesGoal.mustReach)}`);
+  if (salesGoal.satisfaction !== '') salesGoalLines.push(`満足 ${fmtYen(salesGoal.satisfaction)}`);
+  if (salesGoal.carryover !== '' && salesGoal.carryover !== 0) salesGoalLines.push(`繰越 ${fmtYen(salesGoal.carryover)}`);
+  const salesBaseTarget = (salesGoal.carryover && salesGoal.goalMustReach !== '')
+    ? salesGoal.goalMustReach
+    : (salesGoal.mustReach !== '' ? salesGoal.mustReach : (salesGoal.satisfaction !== '' ? salesGoal.satisfaction : (salesT ? salesT.total_number : '')));
+  const salesGoalSubHtml = (salesGoal.carryover && salesGoal.goalMustReach !== '')
+    ? `<div class="kpi-card-sub">ゴール(必達+繰越)：<strong>${fmtYen(salesGoal.goalMustReach)}</strong></div>`
+    : (salesGoal.satisfaction !== '' && salesGoal.mustReach !== '' ? `<div class="kpi-card-sub">満足達成率：<strong>${salesGoal.satisfaction > 0 ? Math.round((salesAct / salesGoal.satisfaction) * 100) + '%' : '-'}</strong></div>` : '');
+
   const kpiCards = [
     `
       <div class="kpi-card">
         <div class="kpi-card-label">売上合計</div>
-        <div class="kpi-card-target">目標：${salesT && salesT.total_number !== '' ? fmtYen(salesT.total_number) : '未設定'}</div>
+        <div class="kpi-card-target">${salesGoalLines.length ? salesGoalLines.join(' ／ ') : '目標：未設定'}</div>
         <div class="kpi-card-val">${fmtYen(salesAct)}</div>
-        ${pctBarHtml(salesAct, salesT && salesT.total_number)}
+        ${salesGoalSubHtml}
+        ${pctBarHtml(salesAct, salesBaseTarget)}
       </div>
     `
   ];
@@ -3236,7 +3760,14 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
       }
       const tr = findT(td.target_id, '');
       if (!tr) return;
-      if (td.ui_type === 'narukatsu_area_target') {
+      if (td.ui_type === 'sales_goal_targets' || td.target_id === 't_sales_total') {
+        const sg = parseSalesGoalRecord(tr);
+        const parts = [];
+        if (sg.mustReach !== '') parts.push(`必達 ${fmtYen(sg.mustReach)}`);
+        if (sg.satisfaction !== '') parts.push(`満足 ${fmtYen(sg.satisfaction)}`);
+        if (sg.carryover !== '' && sg.carryover !== 0) parts.push(`繰越 ${fmtYen(sg.carryover)}（ゴール ${sg.goalMustReach !== '' ? fmtYen(sg.goalMustReach) : '-'}）`);
+        if (parts.length) tLines.push(`<strong>売上目標</strong>：${parts.join(' ／ ')}`);
+      } else if (td.ui_type === 'narukatsu_area_target') {
         tLines.push(`<strong>${escHtml(td.item_name)}</strong>：平日合計 ${fmtNum(tr.total_number)}人 ／ 土日合計 ${fmtNum(tr.total_number_2)}人`);
       } else if (td.ui_type === 'item_dual_metric_list') {
         tLines.push(`<strong>${escHtml(td.item_name)}</strong>：${fmtNum(tr.total_number)}点 ／ ${fmtYen(tr.total_number_2)}`);
@@ -3468,12 +3999,41 @@ function renderReportItem(it, store, periodKey, actuals, targets, periodType, ca
       return `<tr><td>${escHtml(st)}</td><td class="num">${tVal !== null ? fmtNum(tVal) + it.unit : '-'}</td><td class="num"><strong>${fmtNum(sAct)}${escHtml(it.unit)}</strong></td><td class="num">${rate}</td></tr>`;
     }).join('');
 
-    const totT = tStore && tStore.total_number !== '' ? Number(tStore.total_number) : null;
+    let salesBannerHtml = '';
+    let totT = tStore && tStore.total_number !== '' ? Number(tStore.total_number) : null;
+    if (it.item_id === 'sales_total' && tStore) {
+      const sg = parseSalesGoalRecord(tStore);
+      if (sg.mustReach !== '' || sg.satisfaction !== '' || (sg.carryover !== '' && sg.carryover !== 0)) {
+        totT = sg.mustReach !== '' ? sg.mustReach : (sg.satisfaction !== '' ? sg.satisfaction : totT);
+        const pills = [];
+        if (sg.mustReach !== '') {
+          const r = sg.mustReach > 0 ? `${Math.round((totalAct / sg.mustReach) * 100)}%` : '-';
+          pills.push(`<span class="target-chip">必達目標：${fmtYen(sg.mustReach)}（達成率 ${r}）</span>`);
+        }
+        if (sg.satisfaction !== '') {
+          const r = sg.satisfaction > 0 ? `${Math.round((totalAct / sg.satisfaction) * 100)}%` : '-';
+          pills.push(`<span class="target-chip">満足目標：${fmtYen(sg.satisfaction)}（達成率 ${r}）</span>`);
+        }
+        if (sg.carryover !== '' && sg.carryover !== 0) {
+          pills.push(`<span class="target-chip">繰越：${fmtYen(sg.carryover)}</span>`);
+          if (sg.goalMustReach !== '') {
+            const r = sg.goalMustReach > 0 ? `${Math.round((totalAct / sg.goalMustReach) * 100)}%` : '-';
+            pills.push(`<span class="target-chip">必達+繰越ゴール：${fmtYen(sg.goalMustReach)}（達成率 ${r}）</span>`);
+          }
+          if (sg.goalSatisfaction !== '') {
+            const r = sg.goalSatisfaction > 0 ? `${Math.round((totalAct / sg.goalSatisfaction) * 100)}%` : '-';
+            pills.push(`<span class="target-chip">満足+繰越ゴール：${fmtYen(sg.goalSatisfaction)}（達成率 ${r}）</span>`);
+          }
+        }
+        salesBannerHtml = `<div class="target-chip-row" style="margin-bottom:8px;">${pills.join('')}</div>`;
+      }
+    }
     const totRate = totT && totT > 0 ? `${Math.round((totalAct / totT) * 100)}%` : '-';
 
     return `
       <div class="item-block">
         <div class="item-head"><div class="item-label">${escHtml(it.item_name)}（ストア・スタッフ別）</div></div>
+        ${salesBannerHtml}
         <div class="table-scroll">
           <table class="data-table">
             <thead><tr><th>担当</th><th class="num">目標</th><th class="num">実績</th><th class="num">達成率</th></tr></thead>
@@ -3641,17 +4201,26 @@ function renderReportItem(it, store, periodKey, actuals, targets, periodType, ca
       labels.forEach(l => sums[l] += Number(m[l]) || 0);
     });
     const total = labels.reduce((s, l) => s + sums[l], 0);
+    const maleSum = labels.filter(l => l.startsWith('男性')).reduce((s, l) => s + sums[l], 0);
+    const femaleSum = labels.filter(l => l.startsWith('女性')).reduce((s, l) => s + sums[l], 0);
+    const genderHdr = type === 'split_12'
+      ? `<span>男性：<strong>${fmtNum(maleSum)}</strong>人 ／ 女性：<strong>${fmtNum(femaleSum)}</strong>人 ／ </span>`
+      : '';
+    const genderRows = type === 'split_12'
+      ? `<tr><td><strong>男性計</strong></td><td class="num"><strong>${fmtNum(maleSum)}人</strong></td></tr><tr><td><strong>女性計</strong></td><td class="num"><strong>${fmtNum(femaleSum)}人</strong></td></tr>`
+      : '';
     return `
       <div class="item-block">
         <div class="item-head">
           <div class="item-label">${escHtml(it.item_name)}</div>
-          <div class="auto-sum-bar"><span>合計：<span class="auto-sum-val">${fmtNum(total)}</span>${escHtml(it.unit)}</span></div>
+          <div class="auto-sum-bar">${genderHdr}<span>合計：<span class="auto-sum-val">${fmtNum(total)}</span>${escHtml(it.unit)}</span></div>
         </div>
         <div class="table-scroll">
           <table class="data-table">
             <thead><tr><th>区分</th><th class="num">実績</th></tr></thead>
             <tbody>
               ${labels.map(l => `<tr><td>${escHtml(l)}</td><td class="num">${fmtNum(sums[l])}${escHtml(it.unit)}</td></tr>`).join('')}
+              ${genderRows}
               <tr class="total-row"><td>合計</td><td class="num">${fmtNum(total)}${escHtml(it.unit)}</td></tr>
             </tbody>
           </table>
@@ -3700,12 +4269,28 @@ function renderReportItem(it, store, periodKey, actuals, targets, periodType, ca
         `;
       }
     }
+    let snsRatioRepHtml = '';
+    if (it.item_id === 'sns_area_followers') {
+      const fAct = getLastStoreItem(actuals, 'sns_followers');
+      const aAct = val;
+      const actRate = calcAreaFollowerRate(fAct, aAct);
+      const fTgtRec = targets.find(t => t.target_id === 't_sns_followers' && !t.staff);
+      const aTgtRec = targets.find(t => t.target_id === 't_sns_area_followers' && !t.staff);
+      const tgtRate = (fTgtRec && aTgtRec) ? calcAreaFollowerRate(fTgtRec.total_number, aTgtRec.total_number) : null;
+      snsRatioRepHtml = `
+        <div class="sns-ratio-banner">
+          <span>エリアフォロワー割合（自動算出）${tgtRate !== null ? `　目標：${tgtRate}%` : ''}</span>
+          <span class="sns-ratio-val">${actRate !== null ? actRate + '%' : '記録不足'}</span>
+        </div>
+      `;
+    }
     return `
       <div class="item-block">
         <div class="item-head">
           <div class="item-label">${escHtml(it.item_name)}</div>
           <div class="auto-sum-bar">${targetBadgeHtml}<span class="auto-sum-val">${escHtml(valStr)}</span></div>
         </div>
+        ${snsRatioRepHtml}
         ${listTableHtml}
       </div>
     `;
@@ -3718,17 +4303,39 @@ function renderReportItem(it, store, periodKey, actuals, targets, periodType, ca
   if (!txtRows.length) {
     return `<div class="item-block"><div class="item-label">${escHtml(it.item_name)}</div><div class="empty-note" style="margin-top:6px;">記載なし</div></div>`;
   }
+
+  const summaryRows = txtRows.filter(r => r.period_type === periodType);
+  const subRows = txtRows.filter(r => r.period_type !== periodType);
+  const sumTitle = periodType === 'week' ? '週次まとめ' : '月次まとめ';
+  const pBadge = (pt) => {
+    if (pt === 'month') return '<span class="badge badge-info">月次</span>';
+    if (pt === 'week') return '<span class="badge badge-teal">週次</span>';
+    return '<span class="badge badge-muted">日次</span>';
+  };
+
+  const summaryBoxHtml = summaryRows.map(r => `
+    <div class="pdca-summary-box">
+      <div class="pdca-summary-title">${escHtml(sumTitle)}（${escHtml(it.item_name)}）</div>
+      <div class="pdca-summary-text">${escHtml(r.detail_value)}</div>
+    </div>
+  `).join('');
+
+  const subTableHtml = subRows.length ? `
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead><tr><th style="width:76px;">区分</th><th style="width:110px;">日付</th><th>内容</th></tr></thead>
+        <tbody>
+          ${subRows.map(r => `<tr><td>${pBadge(r.period_type)}</td><td style="white-space:nowrap;">${escHtml(r.target_date)}</td><td style="white-space:pre-wrap;">${escHtml(r.detail_value)}</td></tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+  ` : '';
+
   return `
     <div class="item-block">
       <div class="item-label" style="margin-bottom:6px;">${escHtml(it.item_name)}</div>
-      <div class="table-scroll">
-        <table class="data-table">
-          <thead><tr><th style="width:110px;">日付</th><th>内容</th></tr></thead>
-          <tbody>
-            ${txtRows.map(r => `<tr><td>${escHtml(r.target_date)}</td><td style="white-space:pre-wrap;">${escHtml(r.detail_value)}</td></tr>`).join('')}
-          </tbody>
-        </table>
-      </div>
+      ${summaryBoxHtml}
+      ${subTableHtml}
     </div>
   `;
 }
@@ -3774,8 +4381,13 @@ function renderCompareReport(stores, actuals, targets) {
       return f && f.total_number !== '' ? Number(f.total_number) : null;
     };
     const sales = sumStoreItem(stAct, 'sales_total');
-    const salesT = getT('t_sales_total');
-    const rate = salesT && salesT > 0 ? Math.round((sales / salesT) * 100) : null;
+    const salesTRec = stTgt.find(x => x.target_id === 't_sales_total') || null;
+    const sg = parseSalesGoalRecord(salesTRec);
+    const salesT = sg.mustReach !== '' ? sg.mustReach : (sg.satisfaction !== '' ? sg.satisfaction : getT('t_sales_total'));
+    const salesSat = sg.satisfaction !== '' ? sg.satisfaction : null;
+    const salesCarry = sg.carryover !== '' && sg.carryover !== 0 ? sg.carryover : 0;
+    const baseForRate = (salesCarry && sg.goalMustReach !== '') ? sg.goalMustReach : salesT;
+    const rate = baseForRate && baseForRate > 0 ? Math.round((sales / baseForRate) * 100) : null;
     const isWeb = st === '🟪ウェブ';
     const naru = isWeb ? null : calcNarukatsuStats(stAct, st);
 
@@ -3784,6 +4396,8 @@ function renderCompareReport(stores, actuals, targets) {
       isWeb,
       sales,
       salesT,
+      salesSat,
+      salesCarry,
       rate,
       callCount: isWeb ? null : sumStoreItem(stAct, 'call_count'),
       monoKobetsu: isWeb ? null : sumStoreItem(stAct, 'mono_kobetsu_amount'),
@@ -3807,7 +4421,7 @@ function renderCompareReport(stores, actuals, targets) {
             <thead>
               <tr>
                 <th>ストア</th>
-                <th class="num">売上目標</th>
+                <th class="num">必達 / 満足目標</th>
                 <th class="num">売上実績</th>
                 <th class="num">達成率</th>
                 <th class="num">行コール人数</th>
@@ -3821,7 +4435,7 @@ function renderCompareReport(stores, actuals, targets) {
               ${rows.map(r => `
                 <tr>
                   <td><strong>${escHtml(r.store)}</strong></td>
-                  <td class="num">${r.salesT !== null ? fmtYen(r.salesT) : '-'}</td>
+                  <td class="num">${r.salesT !== null ? fmtYen(r.salesT) : '-'}${r.salesSat !== null ? `<div style="font-size:10px;color:var(--teal);">満足:${fmtYen(r.salesSat)}</div>` : ''}${r.salesCarry ? `<div style="font-size:10px;color:var(--warn);">繰越:+${fmtYen(r.salesCarry)}</div>` : ''}</td>
                   <td class="num"><strong>${fmtYen(r.sales)}</strong></td>
                   <td class="num">${r.rate !== null ? r.rate + '%' : '-'}</td>
                   <td class="num">${r.isWeb ? '—' : fmtNum(r.callCount) + '人'}</td>
@@ -3877,12 +4491,19 @@ function renderAnnualReport(year, actuals, targets) {
     const mAct = actuals.filter(r => r.year_month === ym && !r.staff);
     const mTgt = targets.filter(t => t.period_key === ym && !t.staff);
     const sales = mAct.filter(r => r.item_id === 'sales_total').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
-    const salesT = mTgt.filter(t => t.target_id === 't_sales_total').reduce((s, t) => s + (Number(t.total_number) || 0), 0);
+    const salesTRows = mTgt.filter(t => t.target_id === 't_sales_total');
+    let salesT = 0, salesSat = 0, salesCarry = 0;
+    salesTRows.forEach(tr => {
+      const sg = parseSalesGoalRecord(tr);
+      salesT += Number(sg.mustReach !== '' ? sg.mustReach : (tr.total_number || 0)) || 0;
+      salesSat += Number(sg.satisfaction || 0) || 0;
+      salesCarry += Number(sg.carryover || 0) || 0;
+    });
     const call = mAct.filter(r => r.item_id === 'call_count').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
     const monoK = mAct.filter(r => r.item_id === 'mono_kobetsu_amount').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
     const deliv = mAct.filter(r => r.item_id === 'delivery_amount').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
     const order = mAct.filter(r => r.item_id === 'acc_order_amount').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
-    months.push({ m, ym, sales, salesT, call, monoK, deliv, order });
+    months.push({ m, ym, sales, salesT, salesSat, salesCarry, call, monoK, deliv, order });
   }
 
   const maxSales = Math.max(1, ...months.map(x => Math.max(x.sales, x.salesT)));
@@ -3917,7 +4538,8 @@ function renderAnnualReport(year, actuals, targets) {
             <thead>
               <tr>
                 <th>月</th>
-                <th class="num">売上目標</th>
+                <th class="num">必達目標</th>
+                <th class="num">満足目標</th>
                 <th class="num">売上実績</th>
                 <th class="num">達成率</th>
                 <th class="num">行コール</th>
@@ -3930,7 +4552,8 @@ function renderAnnualReport(year, actuals, targets) {
               ${months.map(x => `
                 <tr>
                   <td>${x.m}月</td>
-                  <td class="num">${x.salesT ? fmtYen(x.salesT) : '-'}</td>
+                  <td class="num">${x.salesT ? fmtYen(x.salesT) : '-'}${x.salesCarry ? `<div style="font-size:10px;color:var(--warn);">繰越:+${fmtYen(x.salesCarry)}</div>` : ''}</td>
+                  <td class="num">${x.salesSat ? fmtYen(x.salesSat) : '-'}</td>
                   <td class="num"><strong>${fmtYen(x.sales)}</strong></td>
                   <td class="num">${x.salesT ? Math.round((x.sales / x.salesT) * 100) + '%' : '-'}</td>
                   <td class="num">${fmtNum(x.call)}人</td>
@@ -3942,6 +4565,7 @@ function renderAnnualReport(year, actuals, targets) {
               <tr class="total-row">
                 <td>年間合計</td>
                 <td class="num">${totSalesT ? fmtYen(totSalesT) : '-'}</td>
+                <td class="num">${months.reduce((s, x) => s + x.salesSat, 0) ? fmtYen(months.reduce((s, x) => s + x.salesSat, 0)) : '-'}</td>
                 <td class="num">${fmtYen(totSales)}</td>
                 <td class="num">${totSalesT ? Math.round((totSales / totSalesT) * 100) + '%' : '-'}</td>
                 <td class="num">${fmtNum(months.reduce((s, x) => s + x.call, 0))}人</td>

@@ -810,3 +810,81 @@ textarea { min-height: 70px; resize: vertical; }
   border-radius: 6px;
   font-size: 13px;
 }
+
+
+/* v2.5: 売上目標(満足・必達・繰越) / SNSエリア割合 / 週・月まとめPDCA */
+.sales-goal-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sales-goal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+.sales-goal-calc-bar {
+  background: var(--teal-bg);
+  border: 1px solid var(--teal-border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--navy);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.sns-ratio-banner {
+  margin-top: 10px;
+  background: var(--teal-bg);
+  border: 1px solid var(--teal-border);
+  border-left: 4px solid var(--teal);
+  border-radius: 6px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--navy);
+}
+.sns-ratio-val {
+  color: var(--teal);
+  font-size: 16px;
+  font-weight: 800;
+}
+.pdca-summary-box {
+  background: #f0fdfa;
+  border: 1px solid var(--teal-border);
+  border-left: 4px solid var(--teal);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.pdca-summary-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--teal);
+  margin-bottom: 4px;
+}
+.pdca-summary-text {
+  font-size: 13px;
+  color: var(--navy);
+  white-space: pre-wrap;
+}
+.gender-subtotal-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
