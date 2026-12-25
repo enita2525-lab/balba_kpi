@@ -1,11 +1,11 @@
 /**
- * バルバワークス 業務数値管理システム v2.5 — フロントエンド (app.js)
+ * バルバワークス 業務数値管理システム v2.7 — フロントエンド (app.js)
  *
  * 【最初に設定する場所】
  * 下の DEFAULT_GAS_API_URL に、Google Apps Script をウェブアプリとしてデプロイした際の
  * URL（末尾が /exec のもの）を貼り付けて GitHub Pages にアップロードしてください。
  */
-const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbwrBaxPtfdfmeggMRPbDvb2pbb2o0SAH_jvi4iQeq4pV3yMEr-b4wwy0shMhg-mrlpr/exec';
+const DEFAULT_GAS_API_URL = 'https://script.google.com/macros/s/AKfycbw9ISVjfwFrJ7wYF-IE3HGk03cs8yfEZVVvwbAgSuh6wEb5G9bEqyS9TzEhk-pH1gzX/exec';
 
 const STORAGE_KEYS = {
   API_URL: 'balba_kpi_v2_api_url',
@@ -27,6 +27,62 @@ const DEFAULT_NARUKATSU_AREAS = {
   '🟧イシカワ': ['カナザワ', 'ハクサン'],
   '🟨タカオカ': ['タカオカ', 'ナント', 'トヤマ']
 };
+
+const CATEGORY_ORDER = [
+  '売上', '来店', '接客', '納車納品', '行コール', 'イベント',
+  '販売企画', '販売イベント', 'レコメンド', 'サポロー', '成る活',
+  'SNS', '販売準備', 'サービス準備', '工房', 'ストコン',
+  'クレーム', '会計', 'スケジュール'
+];
+
+const STORE_COLORS = {
+  '🟦フクイ': '#2563EB',    // 青
+  '🟧イシカワ': '#EA580C',  // オレンジ
+  '🟨タカオカ': '#EAB308',  // 黄色（見やすいゴールドイエロー）
+  '🟪ウェブ': '#172554',    // 濃紺
+  '◼️本社': '#334155'
+};
+
+const STAFF_COLORS = {
+  // 🟦フクイ（青系）
+  '三好': '#1D4ED8',
+  '黒川': '#3B82F6',
+  '寺本': '#0284C7',
+  // 🟧イシカワ（オレンジ系）
+  '和郎': '#C2410C',
+  '橋本': '#F97316',
+  '智子': '#FB923C',
+  // 🟨タカオカ（黄色系・見やすいゴールド/アンバー）
+  '正一': '#CA8A04',
+  'みどり': '#EAB308',
+  // 🟪ウェブ / 谷江（濃紺）
+  '谷江': '#172554',
+  'BOSS': '#334155'
+};
+
+function getCategoryRank(cat) {
+  const idx = CATEGORY_ORDER.indexOf(String(cat || '').trim());
+  return idx >= 0 ? idx : 999;
+}
+
+function sortByCategoryOrder(list) {
+  return list.sort((a, b) => {
+    const ca = getCategoryRank(a.category);
+    const cb = getCategoryRank(b.category);
+    if (ca !== cb) return ca - cb;
+    return Number(a.sort_order || 0) - Number(b.sort_order || 0);
+  });
+}
+
+function getStoreColor(store) {
+  return STORE_COLORS[store] || '#0f766e';
+}
+
+function getStaffColor(staff, store) {
+  if (STAFF_COLORS[staff]) return STAFF_COLORS[staff];
+  if (store && STORE_COLORS[store]) return STORE_COLORS[store];
+  return '#475569';
+}
 
 const ROW_SCHEMAS = {
   rows_staff_customer_amount: {
@@ -132,6 +188,7 @@ const state = {
   inputCallEvents: [],
   inputWeekCallSummary: null,
   inputMonthSalesProgress: null,
+  inputCashSummary: null,
 
   // 目標設定状態
   targetPeriod: 'week', // week | month
@@ -147,6 +204,11 @@ const state = {
   comparePeriod: 'week',
   compareWeekKey: '',
   compareMonthKey: '',
+  compareYear: '',
+  staffComparePeriod: 'week',
+  staffCompareWeekKey: '',
+  staffCompareMonthKey: '',
+  staffCompareYear: '',
   annualStore: 'ALL',
   annualYear: ''
 };
@@ -175,6 +237,13 @@ function addMonths(ym, delta) {
   const [y, m] = String(ym).split('-').map(Number);
   const d = new Date(y, (m || 1) - 1 + delta, 1);
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+}
+
+function getMonthEndDate(ym) {
+  const [y, m] = String(ym || '').split('-').map(Number);
+  if (!y || !m) return `${ym}-31`;
+  const lastDay = new Date(y, m, 0).getDate();
+  return `${y}-${pad2(m)}-${pad2(lastDay)}`;
 }
 
 function getTodayYMD() {
@@ -454,9 +523,14 @@ function initDates() {
   state.targetMonth = ym;
   state.weekReportKey = weekKey;
   state.monthReportKey = ym;
+  const curYear = String(new Date().getFullYear());
   state.compareWeekKey = weekKey;
   state.compareMonthKey = ym;
-  state.annualYear = String(new Date().getFullYear());
+  state.compareYear = curYear;
+  state.staffCompareWeekKey = weekKey;
+  state.staffCompareMonthKey = ym;
+  state.staffCompareYear = curYear;
+  state.annualYear = curYear;
 }
 
 function initLoginScreen() {
@@ -589,7 +663,8 @@ function buildNavigation() {
   }
   tabs.push({ id: 'week', label: '週次集計', shortLabel: '週次' });
   tabs.push({ id: 'month', label: '月次集計', shortLabel: '月次' });
-  tabs.push({ id: 'compare', label: 'ストア比較', shortLabel: '比較' });
+  tabs.push({ id: 'compare', label: 'ストア比較', shortLabel: '店舗比' });
+  tabs.push({ id: 'staff-compare', label: 'スタッフ比較', shortLabel: '個人比' });
   tabs.push({ id: 'annual', label: '年間レビュー', shortLabel: '年間' });
 
   const desk = document.getElementById('desktopNav');
@@ -652,6 +727,14 @@ function bindGlobalEvents() {
     loadCompareTab();
   });
 
+  document.getElementById('staffComparePeriodTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-period]');
+    if (!btn) return;
+    state.staffComparePeriod = btn.dataset.period;
+    document.querySelectorAll('#staffComparePeriodTabs .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+    loadStaffCompareTab();
+  });
+
   document.getElementById('annualStore').addEventListener('change', (e) => {
     state.annualStore = e.target.value;
     loadAnnualTab();
@@ -676,6 +759,7 @@ function switchTab(tabId) {
   if (tabId === 'week') loadWeekReportTab();
   if (tabId === 'month') loadMonthReportTab();
   if (tabId === 'compare') loadCompareTab();
+  if (tabId === 'staff-compare') loadStaffCompareTab();
   if (tabId === 'annual') loadAnnualTab();
 }
 
@@ -710,6 +794,23 @@ function renderDateControls(containerId, mode, currentVal, onChange) {
       b.addEventListener('click', () => onChange(addDays(currentVal, Number(b.dataset.step))))
     );
     el.querySelector('button[data-today]').addEventListener('click', () => onChange(getFridayWeekKey(getTodayYMD())));
+  } else if (mode === 'year') {
+    const curY = Number(currentVal) || new Date().getFullYear();
+    const baseY = new Date().getFullYear();
+    const years = [baseY - 2, baseY - 1, baseY, baseY + 1];
+    if (!years.includes(curY)) years.push(curY);
+    years.sort((a, b) => a - b);
+    el.innerHTML = `
+      <button type="button" class="btn btn-secondary btn-sm" data-step="-1">前年</button>
+      <select style="width:auto;min-width:104px;">${years.map(y => `<option value="${y}"${y === curY ? ' selected' : ''}>${y}年</option>`).join('')}</select>
+      <button type="button" class="btn btn-secondary btn-sm" data-step="1">翌年</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-today="1">今年</button>
+    `;
+    el.querySelector('select').addEventListener('change', e => { if (e.target.value) onChange(String(e.target.value)); });
+    el.querySelectorAll('button[data-step]').forEach(b =>
+      b.addEventListener('click', () => onChange(String(curY + Number(b.dataset.step))))
+    );
+    el.querySelector('button[data-today]').addEventListener('click', () => onChange(String(new Date().getFullYear())));
   } else {
     el.innerHTML = `
       <button type="button" class="btn btn-secondary btn-sm" data-step="-1">前月</button>
@@ -786,6 +887,7 @@ async function loadInputTab() {
     state.inputCallEvents = res.callEvents || [];
     state.inputWeekCallSummary = res.weekCallSummary || null;
     state.inputMonthSalesProgress = res.monthSalesProgress || null;
+    state.inputCashSummary = res.cashSummary || null;
     renderInputForm();
     document.getElementById('inputSaveStatus').textContent = '読み込み完了';
   } catch (err) {
@@ -831,6 +933,7 @@ function ensureConfigV25(cfg) {
     else seg.push('レギュラー顧客');
   }
   out.customerSegments = seg;
+  out.cashTargetAmount = Number(out.cashTargetAmount) || 10000000;
   return out;
 }
 
@@ -1027,8 +1130,18 @@ function ensureVirtualItems(items) {
   }, 'acc_cash');
 
   // 既存PDCA項目をすべて週次・月次まとめPDCA対応へ自動正規化（成る活PDCAは日次も有効化）
+  // v2.6: 現預金(acc_cash)を週1→月1記入へ自動正規化（旧シート互換）
   list.forEach(it => {
-    if (it.item_id === 'narukatsu_pdca') {
+    if (it.item_id === 'acc_cash') {
+      it.in_day = false;
+      it.in_week = false;
+      it.in_month = true;
+      it.show_day = false;
+      it.show_week = true;
+      it.show_month = true;
+      it.agg_week = 'cash_status';
+      it.agg_month = 'cash_status';
+    } else if (it.item_id === 'narukatsu_pdca') {
       it.in_day = true;
       it.in_week = true;
       it.in_month = true;
@@ -1044,7 +1157,7 @@ function ensureVirtualItems(items) {
     }
   });
 
-  return list;
+  return sortByCategoryOrder(list);
 }
 
 function ensureVirtualTargets(targets) {
@@ -1080,7 +1193,204 @@ function ensureVirtualTargets(targets) {
       note: '週・月の在庫金額目標'
     });
   }
-  return list.sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+  return sortByCategoryOrder(list);
+}
+
+function getCashTargetAmount() {
+  return (state.config && Number(state.config.cashTargetAmount) > 0)
+    ? Number(state.config.cashTargetAmount)
+    : 10000000;
+}
+
+function fmtManYenShort(val) {
+  const n = Number(val) || 0;
+  if (Math.abs(n) >= 10000) {
+    const man = n / 10000;
+    return (Number.isInteger(man) ? man.toLocaleString('ja-JP') : man.toFixed(1)) + '万円';
+  }
+  return fmtYen(n);
+}
+
+function buildCashBarChartHtml(opts) {
+  const target = Number(opts.target) || getCashTargetAmount();
+  const baseCash = (opts.baseCash !== null && opts.baseCash !== undefined && opts.baseCash !== '' && !isNaN(Number(opts.baseCash)))
+    ? Number(opts.baseCash)
+    : null;
+  const usedAmount = Math.max(0, Number(opts.usedAmount) || 0);
+  const remaining = baseCash !== null ? (baseCash - usedAmount) : null;
+  const baseCashMonth = opts.baseCashMonth || '';
+  const isFallbackMonth = !!opts.isFallbackMonth;
+  const contextLabel = opts.contextLabel || '';
+  const usedSubText = opts.usedSubText || '';
+
+  let statusBadge = '<span class="badge badge-warn">月次現預金 未記入</span>';
+  let remCls = 'warn';
+  let remBoxCls = '';
+  let barRemCls = 'rem-warn';
+  let pctStr = '-';
+  let diffStr = '';
+
+  if (remaining !== null) {
+    const pct = target > 0 ? ((remaining / target) * 100) : 0;
+    pctStr = `${pct.toFixed(1)}%`;
+    const diff = remaining - target;
+    diffStr = diff >= 0 ? `目標比 +${fmtYen(diff)}` : `目標まであと ${fmtYen(Math.abs(diff))}`;
+    if (remaining >= target) {
+      statusBadge = '<span class="badge badge-ok">目標1,000万円 達成</span>';
+      remCls = 'pos';
+      remBoxCls = 'highlight';
+      barRemCls = 'rem-ok';
+    } else if (remaining <= 0) {
+      statusBadge = '<span class="badge badge-warn" style="background:var(--danger-bg);color:var(--danger);border-color:#fecaca;">残高不足（0円以下）</span>';
+      remCls = 'neg';
+      remBoxCls = 'danger';
+      barRemCls = 'rem-danger';
+    } else if (pct >= 70) {
+      statusBadge = `<span class="badge badge-teal">目標比 ${pct.toFixed(1)}%</span>`;
+      remCls = 'teal';
+      remBoxCls = 'highlight';
+      barRemCls = 'rem-teal';
+    } else {
+      statusBadge = `<span class="badge badge-warn">目標比 ${pct.toFixed(1)}%</span>`;
+      remCls = 'warn';
+      barRemCls = 'rem-warn';
+    }
+  }
+
+  // 横棒グラフの最大スケール算出（1,000万円ラインが常に収まるように余白確保）
+  const maxVal = Math.max(target, baseCash || 0, Math.max(0, remaining || 0), usedAmount);
+  const scaleMax = Math.ceil((maxVal * 1.12) / 1000000) * 1000000 || 12000000;
+  const toPct = (v) => Math.min(100, Math.max(0, (Math.max(0, Number(v) || 0) / scaleMax) * 100));
+  const targetPct = toPct(target);
+  const basePct = baseCash !== null ? toPct(baseCash) : 0;
+  const usedPct = toPct(usedAmount);
+  const remPct = remaining !== null ? toPct(remaining) : 0;
+
+  // ラベルが端に寄りすぎないようクランプ
+  const labelLeftPct = Math.min(86, Math.max(14, targetPct));
+
+  const baseSub = baseCash !== null
+    ? (isFallbackMonth ? `${baseCashMonth}月記録（当月未記入のため参照）` : `${baseCashMonth || opts.baseYm || ''}月 基準現預金`)
+    : '「月次記入」の現預金で登録';
+
+  const noteHtml = baseCash === null
+    ? `<div class="cash-hbar-note">※「実績入力」→「月次記入」の「会計：現預金」に月1回残高を記入すると、発注使用額をマイナスした残高と横棒グラフが自動反映されます。</div>`
+    : (isFallbackMonth
+      ? `<div class="cash-hbar-note">※当月の現預金が未記入のため、直近記録（${escHtml(baseCashMonth)}）を基準に当月の発注使用額を差し引いています。</div>`
+      : '');
+
+  return `
+    <div class="cash-chart-card">
+      <div class="cash-chart-head">
+        <div class="cash-chart-title">現預金残高（発注差引後）${contextLabel ? ` — ${escHtml(contextLabel)}` : ''}</div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span class="badge badge-muted">一律目標：${fmtManYenShort(target)}</span>
+          ${statusBadge}
+        </div>
+      </div>
+
+      <div class="cash-chart-metrics">
+        <div class="cash-metric-box">
+          <div class="cash-metric-lbl">現預金（月次基準）</div>
+          <div class="cash-metric-val">${baseCash !== null ? fmtYen(baseCash) : '未記入'}</div>
+          <div class="cash-metric-sub">${escHtml(baseSub)}</div>
+        </div>
+        <div class="cash-metric-box">
+          <div class="cash-metric-lbl">発注使用額（マイナス）</div>
+          <div class="cash-metric-val warn">-${fmtYen(usedAmount)}</div>
+          <div class="cash-metric-sub">${escHtml(usedSubText || '当月発注累計')}</div>
+        </div>
+        <div class="cash-metric-box ${remBoxCls}">
+          <div class="cash-metric-lbl">発注差引後 現預金残高</div>
+          <div class="cash-metric-val ${remCls}">${remaining !== null ? fmtYen(remaining) : '算出待ち'}</div>
+          <div class="cash-metric-sub">${escHtml(diffStr || '基準現預金 − 発注使用額')}</div>
+        </div>
+        <div class="cash-metric-box">
+          <div class="cash-metric-lbl">目標 ${fmtManYenShort(target)} 達成率</div>
+          <div class="cash-metric-val ${remCls}">${pctStr}</div>
+          <div class="cash-metric-sub">目標：${fmtYen(target)}</div>
+        </div>
+      </div>
+
+      <div class="cash-hbar-wrap">
+        <div class="cash-hbar-target-label" style="left:${labelLeftPct.toFixed(1)}%;">目標 ${fmtManYenShort(target)}</div>
+        <div class="cash-hbar-rows">
+          <div class="cash-hbar-row">
+            <div class="cash-hbar-row-top">
+              <span class="cash-hbar-name">現預金（月次基準）</span>
+              <span class="cash-hbar-num">${baseCash !== null ? fmtYen(baseCash) : '未記入'}</span>
+            </div>
+            <div class="cash-hbar-track">
+              <div class="cash-hbar-fill base" style="width:${basePct.toFixed(1)}%;"></div>
+              <div class="cash-hbar-target-line" style="left:${targetPct.toFixed(1)}%;"></div>
+            </div>
+          </div>
+
+          <div class="cash-hbar-row">
+            <div class="cash-hbar-row-top">
+              <span class="cash-hbar-name">発注使用額（マイナス）</span>
+              <span class="cash-hbar-num" style="color:var(--warn);">-${fmtYen(usedAmount)}</span>
+            </div>
+            <div class="cash-hbar-track">
+              <div class="cash-hbar-fill used" style="width:${usedPct.toFixed(1)}%;"></div>
+              <div class="cash-hbar-target-line" style="left:${targetPct.toFixed(1)}%;"></div>
+            </div>
+          </div>
+
+          <div class="cash-hbar-row">
+            <div class="cash-hbar-row-top">
+              <span class="cash-hbar-name">発注差引後 現預金残高</span>
+              <span class="cash-hbar-num" style="color:${remaining !== null && remaining <= 0 ? 'var(--danger)' : (remaining !== null && remaining >= target ? 'var(--ok)' : 'var(--teal)')};">${remaining !== null ? fmtYen(remaining) : '未記入'}</span>
+            </div>
+            <div class="cash-hbar-track">
+              <div class="cash-hbar-fill ${barRemCls}" style="width:${remPct.toFixed(1)}%;"></div>
+              <div class="cash-hbar-target-line" style="left:${targetPct.toFixed(1)}%;"></div>
+            </div>
+          </div>
+        </div>
+        <div class="cash-hbar-axis">
+          <span>0円</span>
+          <span>${fmtManYenShort(Math.round(scaleMax / 2))}</span>
+          <span>${fmtManYenShort(scaleMax)}</span>
+        </div>
+      </div>
+      ${noteHtml}
+    </div>
+  `;
+}
+
+function buildDailyCashChartFromInput(todayOrderSum) {
+  const cs = state.inputCashSummary || {};
+  const priorOrders = Number(cs.monthOrdersBeforeDate) || 0;
+  const todayVal = Math.max(0, Number(todayOrderSum) || 0);
+  const usedTotal = priorOrders + todayVal;
+  return buildCashBarChartHtml({
+    target: cs.targetAmount || getCashTargetAmount(),
+    baseCash: cs.baseCash !== undefined ? cs.baseCash : null,
+    baseCashMonth: cs.baseCashMonth || '',
+    baseYm: state.inputMonth,
+    isFallbackMonth: !!cs.isFallbackMonth,
+    usedAmount: usedTotal,
+    usedSubText: `前日まで -${fmtYen(priorOrders)} ＋ 本日入力 -${fmtYen(todayVal)}`,
+    contextLabel: `${state.inputDate} 時点`
+  });
+}
+
+function buildMonthlyCashInputChart(inputBaseCashVal) {
+  const cs = state.inputCashSummary || {};
+  const raw = String(inputBaseCashVal === null || inputBaseCashVal === undefined ? '' : inputBaseCashVal).trim();
+  const baseVal = raw === '' ? null : Number(raw);
+  const usedTotal = Number(cs.monthOrdersTotal) || 0;
+  return buildCashBarChartHtml({
+    target: cs.targetAmount || getCashTargetAmount(),
+    baseCash: (baseVal !== null && !isNaN(baseVal)) ? baseVal : null,
+    baseCashMonth: state.inputMonth,
+    baseYm: state.inputMonth,
+    isFallbackMonth: false,
+    usedAmount: usedTotal,
+    usedSubText: `${state.inputMonth}月 発注累計`,
+    contextLabel: `${state.inputMonth}月 月次確認`
+  });
 }
 
 function getVisibleItemsForInput() {
@@ -1135,7 +1445,7 @@ function buildTargetAboveHtml(category) {
       } else {
         targetEvs = allTargetEvs.filter(ev =>
           ev.targetMonth === state.inputMonth ||
-          isEventCallPeriodOverlapsRange(ev, `${state.inputMonth}-01`, `${state.inputMonth}-31`)
+          isEventCallPeriodOverlapsRange(ev, `${state.inputMonth}-01`, getMonthEndDate(state.inputMonth))
         );
         labelTxt = '[月目標] 今月の行コール対象イベント';
       }
@@ -1241,6 +1551,10 @@ function buildTargetAboveHtml(category) {
         `);
       }
     }
+  }
+
+  if (category === '会計') {
+    lines.push(`<div><strong>[一律目標] 現預金</strong>：<strong>${fmtYen(getCashTargetAmount())}</strong>（各ストア一律）</div>`);
   }
 
   if (category === 'SNS') {
@@ -1990,13 +2304,18 @@ function renderSingleInputItem(it) {
     `;
   }
 
-  // 3. 複数件明細入力
+  // 3. 複数件明細入力（会計：発注明細には現預金差引残高＋横棒グラフを併設）
   if (ROW_SCHEMAS[type]) {
     const schema = ROW_SCHEMAS[type];
     const rec = findActual(it.item_id, '');
     const savedRows = parseJsonSafe(rec && rec.detail_value, []);
     const rows = Array.isArray(savedRows) && savedRows.length ? savedRows : [createEmptyRow(type)];
     const sumHtml = buildRowSumPillHtml(it.item_id, type, rows);
+    let dailyCashChartHtml = '';
+    if (it.item_id === 'acc_order_content' && state.inputPeriod === 'day') {
+      const todayOrderSum = calcRowSumInfo(type, rows).sum || 0;
+      dailyCashChartHtml = `<div class="js-daily-cash-chart-wrap">${buildDailyCashChartFromInput(todayOrderSum)}</div>`;
+    }
 
     return `
       <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="${escHtml(type)}">
@@ -2007,6 +2326,7 @@ function renderSingleInputItem(it) {
           </div>
           ${sumHtml}
         </div>
+        ${dailyCashChartHtml}
         <div class="rows-list js-rows-list" data-item-id="${escHtml(it.item_id)}" data-schema="${escHtml(type)}">
           ${rows.map((r, idx) => renderDetailRowHtml(type, r, idx)).join('')}
         </div>
@@ -2076,6 +2396,9 @@ function renderSingleInputItem(it) {
           <span class="sns-ratio-val js-sns-actual-ratio">${rate !== null ? rate + '%' : '-'}</span>
         </div>
       `;
+    }
+    if (it.item_id === 'acc_cash' && state.inputPeriod === 'month') {
+      ratioBannerHtml = `<div class="js-monthly-cash-chart-wrap">${buildMonthlyCashInputChart(val)}</div>`;
     }
     return `
       <div class="item-block" data-item-block="${escHtml(it.item_id)}" data-input-type="${escHtml(type)}">
@@ -2231,6 +2554,13 @@ function updateRowBadgesAndSum(blockEl) {
   if (oldBar) {
     oldBar.outerHTML = buildRowSumPillHtml(itemId, schemaKey, rows);
   }
+  if (itemId === 'acc_order_content' && state.inputPeriod === 'day') {
+    const chartWrap = blockEl.querySelector('.js-daily-cash-chart-wrap');
+    if (chartWrap) {
+      const todayOrderSum = calcRowSumInfo(schemaKey, rows).sum || 0;
+      chartWrap.innerHTML = buildDailyCashChartFromInput(todayOrderSum);
+    }
+  }
 }
 
 function updateCallEventSum(blockEl) {
@@ -2334,6 +2664,12 @@ function bindDynamicInputEvents(container) {
       const fEl = blk.querySelector('.js-split-female');
       if (mEl) mEl.textContent = fmtNum(maleSum);
       if (fEl) fEl.textContent = fmtNum(femaleSum);
+    }
+
+    if (t.classList.contains('js-simple-num') && t.dataset.itemId === 'acc_cash' && state.inputPeriod === 'month') {
+      const blk = t.closest('[data-item-block]');
+      const wrap = blk ? blk.querySelector('.js-monthly-cash-chart-wrap') : null;
+      if (wrap) wrap.innerHTML = buildMonthlyCashInputChart(t.value);
     }
 
     if (t.classList.contains('js-simple-num') && (t.dataset.itemId === 'sns_followers' || t.dataset.itemId === 'sns_area_followers')) {
@@ -3471,8 +3807,9 @@ async function loadMonthReportTab() {
     state.monthReportKey = val;
     loadMonthReportTab();
   });
+  const mEndDay = getMonthEndDate(state.monthReportKey);
   document.getElementById('monthReportMetaBar').innerHTML = `
-    <span>対象月：<strong>${escHtml(state.monthReportKey)}</strong></span>
+    <span>対象月：<strong>${escHtml(state.monthReportKey)}（1日〜${Number(mEndDay.slice(8, 10))}日締め）</strong></span>
     <span>ストア：<strong>${escHtml(state.monthReportStore)}</strong></span>
   `;
   await fetchAndRenderPeriodReport('month', state.monthReportStore, state.monthReportKey, 'monthReportContainer');
@@ -3482,7 +3819,7 @@ async function fetchAndRenderPeriodReport(periodType, store, periodKey, containe
   showLoading('集計データを読み込み中...');
   try {
     const res = await apiCall('getPeriodReport', { store, period_type: periodType, period_key: periodKey });
-    renderPeriodReport(containerId, periodType, store, periodKey, res.actuals || [], res.targets || [], res.callEvents || [], res.weekCallSummary || null);
+    renderPeriodReport(containerId, periodType, store, periodKey, res.actuals || [], res.targets || [], res.callEvents || [], res.weekCallSummary || null, res.cashSummary || null);
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -3551,7 +3888,7 @@ function calcNarukatsuStats(actuals, store) {
 
 function buildEventParticipantsSummary(periodType, periodKey, actuals, callEvents) {
   const rangeStart = periodType === 'week' ? periodKey : `${periodKey}-01`;
-  const rangeEnd = periodType === 'week' ? addDays(periodKey, 6) : `${periodKey}-31`;
+  const rangeEnd = periodType === 'week' ? addDays(periodKey, 6) : getMonthEndDate(periodKey);
 
   // 週次記入で保存されたイベント参加人数（実参加）を集める
   const savedRows = [];
@@ -3622,7 +3959,7 @@ function pctBarHtml(actual, target) {
   `;
 }
 
-function renderPeriodReport(containerId, periodType, store, periodKey, actuals, targets, callEvents, weekCallSummary) {
+function renderPeriodReport(containerId, periodType, store, periodKey, actuals, targets, callEvents, weekCallSummary, cashSummary) {
   const el = document.getElementById(containerId);
   const isWeb = store === '🟪ウェブ';
   const findT = (tid, st = '') => targets.find(t => t.target_id === tid && String(t.staff || '') === String(st || '')) || null;
@@ -3726,7 +4063,20 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
           <div class="kpi-card-val">${fmtYen(orderAct)}</div>
           <div class="kpi-card-sub">発注明細からの自動合計</div>
         </div>
-      `
+      `,
+      (() => {
+        const cs = cashSummary || {};
+        const cTarget = cs.targetAmount || getCashTargetAmount();
+        const cRem = (cs.remainingCash !== null && cs.remainingCash !== undefined) ? Number(cs.remainingCash) : null;
+        return `
+          <div class="kpi-card">
+            <div class="kpi-card-label">現預金（発注差引後）</div>
+            <div class="kpi-card-target">一律目標：${fmtYen(cTarget)}</div>
+            <div class="kpi-card-val" style="${cRem !== null && cRem <= 0 ? 'color:var(--danger);' : ''}">${cRem !== null ? fmtYen(cRem) : '未記入'}</div>
+            ${cRem !== null ? pctBarHtml(Math.max(0, cRem), cTarget) : '<div class="kpi-card-sub">月次記入で現預金を入力</div>'}
+          </div>
+        `;
+      })()
     );
   }
 
@@ -3777,6 +4127,9 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
         tLines.push(`<strong>${escHtml(td.item_name)}</strong>：${escHtml(tr.memo)}`);
       }
     });
+    if (g.category === '会計') {
+      tLines.push(`<strong>現預金目標（各ストア一律）</strong>：${fmtYen((cashSummary && cashSummary.targetAmount) || getCashTargetAmount())}`);
+    }
     const tBox = tLines.length ? `
       <div class="target-above-box">
         <div class="target-above-title">${periodType === 'week' ? '週次目標' : '月次目標'}（${escHtml(g.category)}）</div>
@@ -3784,7 +4137,7 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
       </div>
     ` : '';
 
-    const bodyHtml = g.items.map(it => renderReportItem(it, store, periodKey, actuals, targets, periodType, callEvents, weekCallSummary)).join('');
+    const bodyHtml = g.items.map(it => renderReportItem(it, store, periodKey, actuals, targets, periodType, callEvents, weekCallSummary, cashSummary)).join('');
     return `
       <article class="cat-card">
         <header class="cat-header"><h2 class="cat-title">${escHtml(g.category)}</h2></header>
@@ -3799,13 +4152,13 @@ function renderPeriodReport(containerId, periodType, store, periodKey, actuals, 
   el.innerHTML = `<div class="kpi-grid">${kpiCards.join('')}</div>${cardsHtml}`;
 }
 
-function renderReportItem(it, store, periodKey, actuals, targets, periodType, callEvents, weekCallSummary) {
+function renderReportItem(it, store, periodKey, actuals, targets, periodType, callEvents, weekCallSummary, cashSummary) {
   const type = it.input_type;
 
   // 行コール結果人数（イベント別集計）
   if (type === 'call_event_results' || it.item_id === 'call_result') {
     const rangeStart = periodType === 'week' ? periodKey : `${periodKey}-01`;
-    const rangeEnd = periodType === 'week' ? addDays(periodKey, 6) : `${periodKey}-31`;
+    const rangeEnd = periodType === 'week' ? addDays(periodKey, 6) : getMonthEndDate(periodKey);
     const list = (callEvents || []).filter(ev =>
       periodType === 'week'
         ? isEventActiveInRange(ev, rangeStart, rangeEnd)
@@ -4229,6 +4582,35 @@ function renderReportItem(it, store, periodKey, actuals, targets, periodType, ca
     `;
   }
 
+  // 現預金（月次基準 − 当月発注累計 ＆ 目標1,000万円に対する横棒グラフ）
+  if (it.item_id === 'acc_cash') {
+    const cs = cashSummary || {};
+    const usedSub = periodType === 'week'
+      ? `今週発注 -${fmtYen(cs.weekOrders || 0)} ／ 当月累計(週末時点) -${fmtYen(cs.monthOrdersUpToWeekEnd || 0)}`
+      : `${periodKey}月 発注累計`;
+    const ctxLbl = periodType === 'week'
+      ? `週次集計（${getWeekRangeLabel(periodKey)} 週末時点）`
+      : `月次集計（${periodKey}月）`;
+    const chartHtml = buildCashBarChartHtml({
+      target: cs.targetAmount || getCashTargetAmount(),
+      baseCash: cs.baseCash !== undefined ? cs.baseCash : null,
+      baseCashMonth: cs.baseCashMonth || '',
+      baseYm: cs.baseYm || (periodType === 'week' ? periodKey.slice(0, 7) : periodKey),
+      isFallbackMonth: !!cs.isFallbackMonth,
+      usedAmount: cs.usedAmount || 0,
+      usedSubText: usedSub,
+      contextLabel: ctxLbl
+    });
+    return `
+      <div class="item-block">
+        <div class="item-head">
+          <div class="item-label">${escHtml(it.item_name)}（発注差引残高＆目標横棒グラフ）</div>
+        </div>
+        ${chartHtml}
+      </div>
+    `;
+  }
+
   if (type === 'number' || type === 'percent') {
     const agg = periodType === 'week' ? it.agg_week : it.agg_month;
     const isLast = String(agg).startsWith('last');
@@ -4341,29 +4723,142 @@ function renderReportItem(it, store, periodKey, actuals, targets, periodType, ca
 }
 
 /* =========================================================
- * タブ5：ストア比較
+ * 比較ページ共通：横棒グラフ（実数比較＆目標達成率比較）
+ * ========================================================= */
+function buildCompareBarChartBox(title, subtitle, entries, isRate, fmtValFn) {
+  if (!entries || !entries.length) {
+    return `
+      <div class="cmp-chart-box">
+        <div class="cmp-chart-title"><span>${escHtml(title)}</span>${subtitle ? `<span class="cmp-chart-sub">${escHtml(subtitle)}</span>` : ''}</div>
+        <div class="empty-note">データなし</div>
+      </div>
+    `;
+  }
+
+  let scaleMax = 1;
+  let refLinePct = null;
+  if (isRate) {
+    const maxR = Math.max(100, ...entries.map(e => (e.rate !== null && e.rate !== undefined && !isNaN(e.rate)) ? Math.max(0, Number(e.rate)) : 0));
+    scaleMax = Math.max(120, Math.ceil((maxR * 1.12) / 10) * 10);
+    refLinePct = (100 / scaleMax) * 100;
+  } else {
+    const maxV = Math.max(1, ...entries.map(e => Math.max(0, Number(e.value) || 0)));
+    scaleMax = maxV * 1.12;
+  }
+
+  const refHeaderHtml = isRate
+    ? `<div class="cmp-ref-header"><div class="cmp-ref-tag" style="left:${Math.min(88, Math.max(12, refLinePct)).toFixed(1)}%;">目標 100%</div></div>`
+    : '';
+
+  const rowsHtml = entries.map(e => {
+    const subTag = e.subLabel ? `<span class="cmp-store-tag">${escHtml(e.subLabel)}</span>` : '';
+    if (isRate) {
+      const hasRate = e.rate !== null && e.rate !== undefined && !isNaN(e.rate);
+      const rateNum = hasRate ? Number(e.rate) : 0;
+      const pctW = hasRate ? Math.min(100, Math.max(0, (Math.max(0, rateNum) / scaleMax) * 100)) : 0;
+      const valText = hasRate ? `${rateNum}%` : '目標未設定';
+      const extraText = e.rateSub ? ` <small>${escHtml(e.rateSub)}</small>` : '';
+      return `
+        <div class="cmp-bar-row">
+          <div class="cmp-bar-meta">
+            <span class="cmp-bar-label"><span class="cmp-color-dot" style="background:${escHtml(e.color)};"></span>${escHtml(e.label)}${subTag}</span>
+            <span class="cmp-bar-val">${escHtml(valText)}${extraText}</span>
+          </div>
+          <div class="cmp-bar-track">
+            <div class="cmp-bar-fill" style="width:${pctW.toFixed(1)}%;background:${escHtml(e.color)};"></div>
+            <div class="cmp-ref-line" style="left:${refLinePct.toFixed(1)}%;"></div>
+          </div>
+        </div>
+      `;
+    }
+
+    const hasVal = e.value !== null && e.value !== undefined && !isNaN(Number(e.value));
+    const numVal = hasVal ? Number(e.value) : 0;
+    const pctW = hasVal ? Math.min(100, Math.max(0, (Math.max(0, numVal) / scaleMax) * 100)) : 0;
+    const valText = hasVal ? fmtValFn(numVal) : '未記録';
+    const extraText = e.valSub ? ` <small>${escHtml(e.valSub)}</small>` : '';
+    const negStyle = (hasVal && numVal < 0) ? 'color:var(--danger);' : '';
+    return `
+      <div class="cmp-bar-row">
+        <div class="cmp-bar-meta">
+          <span class="cmp-bar-label"><span class="cmp-color-dot" style="background:${escHtml(e.color)};"></span>${escHtml(e.label)}${subTag}</span>
+          <span class="cmp-bar-val" style="${negStyle}">${escHtml(valText)}${extraText}</span>
+        </div>
+        <div class="cmp-bar-track">
+          <div class="cmp-bar-fill" style="width:${pctW.toFixed(1)}%;background:${escHtml(e.color)};"></div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="cmp-chart-box">
+      <div class="cmp-chart-title">
+        <span>${escHtml(title)}</span>
+        ${subtitle ? `<span class="cmp-chart-sub">${escHtml(subtitle)}</span>` : ''}
+      </div>
+      ${refHeaderHtml}
+      <div class="cmp-bars">${rowsHtml}</div>
+    </div>
+  `;
+}
+
+function buildCompareDualSection(sectionTitle, entries, fmtValFn, valueSub = '実数比較', rateSub = '目標に対する達成率') {
+  return `
+    <article class="cat-card">
+      <header class="cat-header"><h2 class="cat-title">${escHtml(sectionTitle)}</h2></header>
+      <div class="cat-body">
+        <div class="cmp-dual-grid">
+          ${buildCompareBarChartBox(`${sectionTitle}（実数）`, valueSub, entries, false, fmtValFn)}
+          ${buildCompareBarChartBox(`${sectionTitle}（目標達成率）`, rateSub, entries, true, fmtValFn)}
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+/* =========================================================
+ * タブ5：ストア比較（週・月・年／棒グラフ・達成率・成る活エリア別・SNS・月現預金・在庫）
  * ========================================================= */
 async function loadCompareTab() {
   const mode = state.comparePeriod;
-  const periodKey = mode === 'week' ? state.compareWeekKey : state.compareMonthKey;
+  const periodKey = mode === 'week'
+    ? state.compareWeekKey
+    : (mode === 'month' ? state.compareMonthKey : state.compareYear);
+
   if (mode === 'week') {
     renderDateControls('compareDateControls', 'week', state.compareWeekKey, (val) => {
       state.compareWeekKey = val;
       loadCompareTab();
     });
-    document.getElementById('compareMetaBar').innerHTML = `<span>週次比較：<strong>${escHtml(getWeekRangeLabel(state.compareWeekKey))}</strong></span>`;
-  } else {
+    document.getElementById('compareMetaBar').innerHTML = `<span>週次比較（金〜木）：<strong>${escHtml(getWeekRangeLabel(state.compareWeekKey))}</strong></span>`;
+  } else if (mode === 'month') {
     renderDateControls('compareDateControls', 'month', state.compareMonthKey, (val) => {
       state.compareMonthKey = val;
       loadCompareTab();
     });
-    document.getElementById('compareMetaBar').innerHTML = `<span>月次比較：<strong>${escHtml(state.compareMonthKey)}</strong></span>`;
+    const mEnd = getMonthEndDate(state.compareMonthKey);
+    document.getElementById('compareMetaBar').innerHTML = `<span>月次比較（1日〜${Number(mEnd.slice(8, 10))}日締め）：<strong>${escHtml(state.compareMonthKey)}</strong></span>`;
+  } else {
+    renderDateControls('compareDateControls', 'year', state.compareYear, (val) => {
+      state.compareYear = val;
+      loadCompareTab();
+    });
+    document.getElementById('compareMetaBar').innerHTML = `<span>年間比較（1/1〜12/31）：<strong>${escHtml(state.compareYear)}年</strong></span>`;
   }
 
   showLoading('ストア比較データを集計中...');
   try {
     const res = await apiCall('getCompareReport', { period_type: mode, period_key: periodKey });
-    renderCompareReport(res.stores || [], res.actuals || [], res.targets || []);
+    renderCompareReport(
+      res.stores || [],
+      res.actuals || [],
+      res.targets || [],
+      res.cashSummaryByStore || {},
+      res.snapshotByStore || {},
+      res.snsMonthTargetsByStore || {},
+      mode
+    );
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -4371,48 +4866,181 @@ async function loadCompareTab() {
   }
 }
 
-function renderCompareReport(stores, actuals, targets) {
+function sumStoreTargetMetric(stTargets, targetId, mode, field = 'total_number') {
+  const rows = stTargets.filter(t => t.target_id === targetId && !t.staff);
+  if (!rows.length) return null;
+  if (mode === 'year') {
+    let sum = 0, hasAny = false;
+    rows.forEach(r => {
+      const v = r[field];
+      if (v !== '' && v !== null && v !== undefined && !isNaN(Number(v))) {
+        hasAny = true;
+        sum += Number(v);
+      }
+    });
+    return hasAny ? sum : null;
+  }
+  const sorted = rows.sort((a, b) => String(a.period_key || '').localeCompare(String(b.period_key || '')));
+  const last = sorted[sorted.length - 1];
+  const v = last[field];
+  return (v !== '' && v !== null && v !== undefined && !isNaN(Number(v))) ? Number(v) : null;
+}
+
+function getLatestStoreTargetMetric(stTargets, targetId) {
+  const rows = stTargets
+    .filter(t => t.target_id === targetId && !t.staff && t.total_number !== '' && t.total_number !== null && !isNaN(Number(t.total_number)))
+    .sort((a, b) => String(a.period_key || '').localeCompare(String(b.period_key || '')));
+  return rows.length ? Number(rows[rows.length - 1].total_number) : null;
+}
+
+function calcStoreSalesGoalAgg(stTargets, mode) {
+  const rows = stTargets.filter(t => t.target_id === 't_sales_total' && !t.staff);
+  if (!rows.length) return { mustReach: null, satisfaction: null, carryover: 0, baseForRate: null };
+  if (mode === 'year') {
+    let must = 0, sat = 0, hasM = false, hasS = false;
+    rows.forEach(r => {
+      const sg = parseSalesGoalRecord(r);
+      if (sg.mustReach !== '') { hasM = true; must += Number(sg.mustReach) || 0; }
+      else if (r.total_number !== '' && r.total_number !== null) { hasM = true; must += Number(r.total_number) || 0; }
+      if (sg.satisfaction !== '') { hasS = true; sat += Number(sg.satisfaction) || 0; }
+    });
+    const mVal = hasM ? must : null;
+    const sVal = hasS ? sat : null;
+    return { mustReach: mVal, satisfaction: sVal, carryover: 0, baseForRate: mVal !== null ? mVal : sVal };
+  }
+  const sg = parseSalesGoalRecord(rows[rows.length - 1]);
+  const mVal = sg.mustReach !== '' ? sg.mustReach : (sg.satisfaction !== '' ? sg.satisfaction : null);
+  const sVal = sg.satisfaction !== '' ? sg.satisfaction : null;
+  const carry = (sg.carryover !== '' && sg.carryover !== 0) ? sg.carryover : 0;
+  const baseForRate = (carry && sg.goalMustReach !== '') ? sg.goalMustReach : mVal;
+  return { mustReach: mVal, satisfaction: sVal, carryover: carry, baseForRate };
+}
+
+function renderCompareReport(stores, actuals, targets, cashSummaryByStore, snapshotByStore, snsMonthTargetsByStore, mode) {
   const el = document.getElementById('compareContainer');
-  const rows = stores.map(st => {
+  const cashTargetUniform = getCashTargetAmount();
+
+  const storeRows = stores.map(st => {
     const stAct = actuals.filter(r => r.store === st);
     const stTgt = targets.filter(t => t.store === st && !t.staff);
-    const getT = (tid) => {
-      const f = stTgt.find(x => x.target_id === tid);
-      return f && f.total_number !== '' ? Number(f.total_number) : null;
-    };
-    const sales = sumStoreItem(stAct, 'sales_total');
-    const salesTRec = stTgt.find(x => x.target_id === 't_sales_total') || null;
-    const sg = parseSalesGoalRecord(salesTRec);
-    const salesT = sg.mustReach !== '' ? sg.mustReach : (sg.satisfaction !== '' ? sg.satisfaction : getT('t_sales_total'));
-    const salesSat = sg.satisfaction !== '' ? sg.satisfaction : null;
-    const salesCarry = sg.carryover !== '' && sg.carryover !== 0 ? sg.carryover : 0;
-    const baseForRate = (salesCarry && sg.goalMustReach !== '') ? sg.goalMustReach : salesT;
-    const rate = baseForRate && baseForRate > 0 ? Math.round((sales / baseForRate) * 100) : null;
     const isWeb = st === '🟪ウェブ';
+    const color = getStoreColor(st);
+
+    const sales = sumStoreItem(stAct, 'sales_total');
+    const sg = calcStoreSalesGoalAgg(stTgt, mode);
+    const salesRate = (sg.baseForRate && sg.baseForRate > 0) ? Math.round((sales / sg.baseForRate) * 100) : null;
+
+    const callCount = isWeb ? null : sumStoreItem(stAct, 'call_count');
+    const callT = isWeb ? null : sumStoreTargetMetric(stTgt, 't_call_count', mode);
+    const callRate = (!isWeb && callT && callT > 0) ? Math.round((callCount / callT) * 100) : null;
+
+    const monoKobetsu = isWeb ? null : sumStoreItem(stAct, 'mono_kobetsu_amount');
+    const monoT = isWeb ? null : sumStoreTargetMetric(stTgt, 't_mono_kobetsu', mode);
+    const monoRate = (!isWeb && monoT && monoT > 0) ? Math.round((monoKobetsu / monoT) * 100) : null;
+
+    const delivery = isWeb ? null : sumStoreItem(stAct, 'delivery_amount');
+    const delivT = isWeb ? null : sumStoreTargetMetric(stTgt, 't_delivery', mode);
+    const delivRate = (!isWeb && delivT && delivT > 0) ? Math.round((delivery / delivT) * 100) : null;
+
+    // 現預金（月次基準 − 当月発注額）＆目標1,000万円
+    const cs = cashSummaryByStore[st] || null;
+    const cashBase = (!isWeb && cs && cs.baseCash !== null && cs.baseCash !== undefined) ? Number(cs.baseCash) : null;
+    const cashUsed = (!isWeb && cs) ? (Number(cs.usedAmount) || 0) : 0;
+    const cashRemaining = (!isWeb && cs && cs.remainingCash !== null && cs.remainingCash !== undefined) ? Number(cs.remainingCash) : null;
+    const cashTarget = (cs && cs.targetAmount) ? Number(cs.targetAmount) : cashTargetUniform;
+    const cashRate = (!isWeb && cashRemaining !== null && cashTarget > 0) ? Math.round((cashRemaining / cashTarget) * 100) : null;
+
+    // 在庫金額（最新）＆在庫目標
+    const snap = snapshotByStore[st] || {};
+    const inventory = isWeb ? null : (snap.inventory !== undefined ? snap.inventory : null);
+    const invT = isWeb ? null : getLatestStoreTargetMetric(stTgt, 't_acc_inventory');
+    const invRate = (!isWeb && inventory !== null && invT && invT > 0) ? Math.round((inventory / invT) * 100) : null;
+
+    // SNS 総フォロワー数・エリアフォロワー数・エリア割合
+    const snsFollowers = isWeb ? null : (snap.snsFollowers !== undefined ? snap.snsFollowers : null);
+    const snsAreaFollowers = isWeb ? null : (snap.snsAreaFollowers !== undefined ? snap.snsAreaFollowers : null);
+    const snsAreaRate = (!isWeb && snsFollowers !== null && snsAreaFollowers !== null)
+      ? calcAreaFollowerRate(snsFollowers, snsAreaFollowers)
+      : null;
+    const snsT = snsMonthTargetsByStore[st] || {};
+    const snsFollowersT = (!isWeb && snsT.followers !== '' && snsT.followers !== undefined && !isNaN(Number(snsT.followers))) ? Number(snsT.followers) : null;
+    const snsAreaT = (!isWeb && snsT.areaFollowers !== '' && snsT.areaFollowers !== undefined && !isNaN(Number(snsT.areaFollowers))) ? Number(snsT.areaFollowers) : null;
+    const snsFollowersRate = (!isWeb && snsFollowers !== null && snsFollowersT && snsFollowersT > 0) ? Math.round((snsFollowers / snsFollowersT) * 100) : null;
+    const snsAreaAchieveRate = (!isWeb && snsAreaFollowers !== null && snsAreaT && snsAreaT > 0) ? Math.round((snsAreaFollowers / snsAreaT) * 100) : null;
+
+    // 成る活 エリア別（全エリア）
     const naru = isWeb ? null : calcNarukatsuStats(stAct, st);
+    const naruTRows = stTgt.filter(t => t.target_id === 't_narukatsu' && !t.staff)
+      .sort((a, b) => String(a.period_key || '').localeCompare(String(b.period_key || '')));
+    const naruTDet = naruTRows.length ? parseJsonSafe(naruTRows[naruTRows.length - 1].detail_json, {}) : {};
+    const naruTAreas = naruTDet.areas || {};
 
     return {
       store: st,
       isWeb,
+      color,
       sales,
-      salesT,
-      salesSat,
-      salesCarry,
-      rate,
-      callCount: isWeb ? null : sumStoreItem(stAct, 'call_count'),
-      monoKobetsu: isWeb ? null : sumStoreItem(stAct, 'mono_kobetsu_amount'),
-      delivery: isWeb ? null : sumStoreItem(stAct, 'delivery_amount'),
-      order: isWeb ? null : sumStoreItem(stAct, 'acc_order_amount'),
-      naruW: naru && naru.weekdayAvg !== null ? naru.weekdayAvg.toFixed(1) : '-',
-      naruE: naru && naru.weekendAvg !== null ? naru.weekendAvg.toFixed(1) : '-'
+      salesT: sg.mustReach,
+      salesSat: sg.satisfaction,
+      salesCarry: sg.carryover,
+      salesBaseTarget: sg.baseForRate,
+      salesRate,
+      callCount,
+      callT,
+      callRate,
+      monoKobetsu,
+      monoT,
+      monoRate,
+      delivery,
+      delivT,
+      delivRate,
+      cashBase,
+      cashUsed,
+      cashRemaining,
+      cashTarget,
+      cashRate,
+      cashMonth: cs ? (cs.baseCashMonth || cs.baseYm || '') : '',
+      cashFallback: cs ? !!cs.isFallbackMonth : false,
+      inventory,
+      invDate: snap.inventoryDate || '',
+      invT,
+      invRate,
+      snsFollowers,
+      snsFollowersMonth: snap.snsFollowersMonth || '',
+      snsFollowersT,
+      snsFollowersRate,
+      snsAreaFollowers,
+      snsAreaFollowersMonth: snap.snsAreaFollowersMonth || '',
+      snsAreaT,
+      snsAreaAchieveRate,
+      snsAreaRate,
+      naru,
+      naruTAreas
     };
   });
 
-  const totSales = rows.reduce((s, r) => s + r.sales, 0);
-  const totSalesT = rows.reduce((s, r) => s + (r.salesT || 0), 0);
+  const physicalRows = storeRows.filter(r => !r.isWeb);
+  const totSales = storeRows.reduce((s, r) => s + r.sales, 0);
+  const totSalesT = storeRows.reduce((s, r) => s + (r.salesT || 0), 0);
   const totRate = totSalesT > 0 ? `${Math.round((totSales / totSalesT) * 100)}%` : '-';
+  const totCashRem = physicalRows.reduce((s, r) => s + (r.cashRemaining !== null ? r.cashRemaining : 0), 0);
+  const hasAnyCash = physicalRows.some(r => r.cashRemaining !== null);
+  const totInv = physicalRows.reduce((s, r) => s + (r.inventory !== null ? r.inventory : 0), 0);
+  const hasAnyInv = physicalRows.some(r => r.inventory !== null);
+  const totSnsF = physicalRows.reduce((s, r) => s + (r.snsFollowers !== null ? r.snsFollowers : 0), 0);
+  const totSnsA = physicalRows.reduce((s, r) => s + (r.snsAreaFollowers !== null ? r.snsAreaFollowers : 0), 0);
+  const hasAnySns = physicalRows.some(r => r.snsFollowers !== null);
 
-  el.innerHTML = `
+  // カラー凡例
+  const legendHtml = `
+    <div class="cmp-legend-row">
+      <span style="color:var(--text-muted);font-size:11px;">ストアカラー：</span>
+      ${storeRows.map(r => `<span class="cmp-legend-item"><span class="cmp-color-dot" style="background:${escHtml(r.color)};"></span>${escHtml(r.store)}</span>`).join('')}
+    </div>
+  `;
+
+  // 全ストア主要KPI 横並び比較表（発注合計を削除し、月現預金・在庫金額・SNSフォロワーを追加）
+  const mainTableHtml = `
     <article class="cat-card">
       <header class="cat-header"><h2 class="cat-title">全ストア主要KPI 横並び比較</h2></header>
       <div class="cat-body">
@@ -4421,40 +5049,68 @@ function renderCompareReport(stores, actuals, targets) {
             <thead>
               <tr>
                 <th>ストア</th>
-                <th class="num">必達 / 満足目標</th>
+                <th class="num">売上目標<br><span style="font-size:10px;">(必達/満足)</span></th>
                 <th class="num">売上実績</th>
                 <th class="num">達成率</th>
-                <th class="num">行コール人数</th>
+                <th class="num">行コール</th>
                 <th class="num">個別モノレコ</th>
                 <th class="num">納車納品</th>
-                <th class="num">成る活(平/土日)</th>
-                <th class="num">発注合計</th>
+                <th class="num">月の現預金<br><span style="font-size:10px;">(発注差引後/目標1000万)</span></th>
+                <th class="num">在庫金額</th>
+                <th class="num">SNS総フォロワー</th>
+                <th class="num">SNSエリア<br><span style="font-size:10px;">(割合％)</span></th>
               </tr>
             </thead>
             <tbody>
-              ${rows.map(r => `
-                <tr>
-                  <td><strong>${escHtml(r.store)}</strong></td>
-                  <td class="num">${r.salesT !== null ? fmtYen(r.salesT) : '-'}${r.salesSat !== null ? `<div style="font-size:10px;color:var(--teal);">満足:${fmtYen(r.salesSat)}</div>` : ''}${r.salesCarry ? `<div style="font-size:10px;color:var(--warn);">繰越:+${fmtYen(r.salesCarry)}</div>` : ''}</td>
-                  <td class="num"><strong>${fmtYen(r.sales)}</strong></td>
-                  <td class="num">${r.rate !== null ? r.rate + '%' : '-'}</td>
-                  <td class="num">${r.isWeb ? '—' : fmtNum(r.callCount) + '人'}</td>
-                  <td class="num">${r.isWeb ? '—' : fmtYen(r.monoKobetsu)}</td>
-                  <td class="num">${r.isWeb ? '—' : fmtYen(r.delivery)}</td>
-                  <td class="num">${r.isWeb ? '—' : `${r.naruW} / ${r.naruE}`}</td>
-                  <td class="num">${r.isWeb ? '—' : fmtYen(r.order)}</td>
-                </tr>
-              `).join('')}
+              ${storeRows.map(r => {
+                const cashCell = r.isWeb
+                  ? '—'
+                  : (r.cashRemaining !== null
+                    ? `<strong style="${r.cashRemaining <= 0 ? 'color:var(--danger);' : ''}">${fmtYen(r.cashRemaining)}</strong><div style="font-size:10px;color:var(--text-light);">元${fmtManYenShort(r.cashBase)} − 発注${fmtManYenShort(r.cashUsed)} (${r.cashRate}%)</div>`
+                    : '<span style="color:var(--text-light);">未記入</span>');
+                const invCell = r.isWeb
+                  ? '—'
+                  : (r.inventory !== null
+                    ? `<strong>${fmtYen(r.inventory)}</strong>${r.invT ? `<div style="font-size:10px;color:var(--teal);">目標:${fmtManYenShort(r.invT)} (${r.invRate}%)</div>` : ''}`
+                    : '<span style="color:var(--text-light);">未記入</span>');
+                const snsFCell = r.isWeb
+                  ? '—'
+                  : (r.snsFollowers !== null
+                    ? `<strong>${fmtNum(r.snsFollowers)}人</strong>${r.snsFollowersMonth ? `<div style="font-size:10px;color:var(--text-light);">${escHtml(r.snsFollowersMonth)}</div>` : ''}`
+                    : '<span style="color:var(--text-light);">未記入</span>');
+                const snsACell = r.isWeb
+                  ? '—'
+                  : (r.snsAreaFollowers !== null
+                    ? `<strong>${fmtNum(r.snsAreaFollowers)}人</strong>${r.snsAreaRate !== null ? `<div style="font-size:10px;color:var(--teal);">割合 ${r.snsAreaRate}%</div>` : ''}`
+                    : '<span style="color:var(--text-light);">未記入</span>');
+                return `
+                  <tr>
+                    <td style="white-space:nowrap;"><span class="cmp-color-dot" style="background:${escHtml(r.color)};margin-right:6px;"></span><strong>${escHtml(r.store)}</strong></td>
+                    <td class="num">${r.salesT !== null ? fmtYen(r.salesT) : '-'}${r.salesSat !== null ? `<div style="font-size:10px;color:var(--teal);">満足:${fmtYen(r.salesSat)}</div>` : ''}${r.salesCarry ? `<div style="font-size:10px;color:var(--warn);">繰越:+${fmtYen(r.salesCarry)}</div>` : ''}</td>
+                    <td class="num"><strong>${fmtYen(r.sales)}</strong></td>
+                    <td class="num">${r.salesRate !== null ? r.salesRate + '%' : '-'}</td>
+                    <td class="num">${r.isWeb ? '—' : `${fmtNum(r.callCount)}人${r.callRate !== null ? `<div style="font-size:10px;color:var(--teal);">${r.callRate}%</div>` : ''}`}</td>
+                    <td class="num">${r.isWeb ? '—' : `${fmtYen(r.monoKobetsu)}${r.monoRate !== null ? `<div style="font-size:10px;color:var(--teal);">${r.monoRate}%</div>` : ''}`}</td>
+                    <td class="num">${r.isWeb ? '—' : `${fmtYen(r.delivery)}${r.delivRate !== null ? `<div style="font-size:10px;color:var(--teal);">${r.delivRate}%</div>` : ''}`}</td>
+                    <td class="num">${cashCell}</td>
+                    <td class="num">${invCell}</td>
+                    <td class="num">${snsFCell}</td>
+                    <td class="num">${snsACell}</td>
+                  </tr>
+                `;
+              }).join('')}
               <tr class="total-row">
                 <td>全ストア合計</td>
                 <td class="num">${totSalesT > 0 ? fmtYen(totSalesT) : '-'}</td>
                 <td class="num">${fmtYen(totSales)}</td>
                 <td class="num">${totRate}</td>
-                <td class="num">${fmtNum(rows.reduce((s, r) => s + (r.callCount || 0), 0))}人</td>
-                <td class="num">${fmtYen(rows.reduce((s, r) => s + (r.monoKobetsu || 0), 0))}</td>
-                <td class="num">${fmtYen(rows.reduce((s, r) => s + (r.delivery || 0), 0))}</td>
-                <td class="num">—</td>
-                <td class="num">${fmtYen(rows.reduce((s, r) => s + (r.order || 0), 0))}</td>
+                <td class="num">${fmtNum(physicalRows.reduce((s, r) => s + (r.callCount || 0), 0))}人</td>
+                <td class="num">${fmtYen(physicalRows.reduce((s, r) => s + (r.monoKobetsu || 0), 0))}</td>
+                <td class="num">${fmtYen(physicalRows.reduce((s, r) => s + (r.delivery || 0), 0))}</td>
+                <td class="num">${hasAnyCash ? fmtYen(totCashRem) : '-'}</td>
+                <td class="num">${hasAnyInv ? fmtYen(totInv) : '-'}</td>
+                <td class="num">${hasAnySns ? fmtNum(totSnsF) + '人' : '-'}</td>
+                <td class="num">${hasAnySns ? `${fmtNum(totSnsA)}人${calcAreaFollowerRate(totSnsF, totSnsA) ? ` (${calcAreaFollowerRate(totSnsF, totSnsA)}%)` : ''}` : '-'}</td>
               </tr>
             </tbody>
           </table>
@@ -4462,14 +5118,462 @@ function renderCompareReport(stores, actuals, targets) {
       </div>
     </article>
   `;
+
+  // 各種棒グラフ（実数比較＋達成率比較）
+  const salesEntries = storeRows.map(r => ({
+    label: r.store,
+    color: r.color,
+    value: r.sales,
+    valSub: r.salesBaseTarget ? `(目標 ${fmtManYenShort(r.salesBaseTarget)})` : '',
+    rate: r.salesRate,
+    rateSub: r.salesBaseTarget ? `${fmtManYenShort(r.sales)} / ${fmtManYenShort(r.salesBaseTarget)}` : ''
+  }));
+
+  const callEntries = physicalRows.map(r => ({
+    label: r.store,
+    color: r.color,
+    value: r.callCount,
+    valSub: r.callT ? `(目標 ${fmtNum(r.callT)}人)` : '',
+    rate: r.callRate,
+    rateSub: r.callT ? `${fmtNum(r.callCount)} / ${fmtNum(r.callT)}人` : ''
+  }));
+
+  const monoEntries = physicalRows.map(r => ({
+    label: r.store,
+    color: r.color,
+    value: r.monoKobetsu,
+    valSub: r.monoT ? `(目標 ${fmtManYenShort(r.monoT)})` : '',
+    rate: r.monoRate,
+    rateSub: r.monoT ? `${fmtManYenShort(r.monoKobetsu)} / ${fmtManYenShort(r.monoT)}` : ''
+  }));
+
+  const delivEntries = physicalRows.map(r => ({
+    label: r.store,
+    color: r.color,
+    value: r.delivery,
+    valSub: r.delivT ? `(目標 ${fmtManYenShort(r.delivT)})` : '',
+    rate: r.delivRate,
+    rateSub: r.delivT ? `${fmtManYenShort(r.delivery)} / ${fmtManYenShort(r.delivT)}` : ''
+  }));
+
+  const cashEntries = physicalRows.map(r => ({
+    label: r.store,
+    color: r.color,
+    value: r.cashRemaining,
+    valSub: r.cashBase !== null ? `(元${fmtManYenShort(r.cashBase)} − 発注${fmtManYenShort(r.cashUsed)})` : '',
+    rate: r.cashRate,
+    rateSub: r.cashRemaining !== null ? `${fmtManYenShort(r.cashRemaining)} / 1,000万円` : ''
+  }));
+
+  const invEntries = physicalRows.map(r => ({
+    label: r.store,
+    color: r.color,
+    value: r.inventory,
+    valSub: r.invT ? `(目標 ${fmtManYenShort(r.invT)})` : '',
+    rate: r.invRate,
+    rateSub: (r.inventory !== null && r.invT) ? `${fmtManYenShort(r.inventory)} / ${fmtManYenShort(r.invT)}` : ''
+  }));
+
+  const snsFollowerEntries = physicalRows.map(r => ({
+    label: r.store,
+    color: r.color,
+    value: r.snsFollowers,
+    valSub: r.snsFollowersT ? `(目標 ${fmtNum(r.snsFollowersT)}人)` : '',
+    rate: r.snsFollowersRate,
+    rateSub: (r.snsFollowers !== null && r.snsFollowersT) ? `${fmtNum(r.snsFollowers)} / ${fmtNum(r.snsFollowersT)}人` : ''
+  }));
+
+  const snsAreaEntries = physicalRows.map(r => ({
+    label: r.store,
+    color: r.color,
+    value: r.snsAreaFollowers,
+    valSub: r.snsAreaRate !== null ? `(エリア割合 ${r.snsAreaRate}%)` : '',
+    rate: r.snsAreaAchieveRate,
+    rateSub: (r.snsAreaFollowers !== null && r.snsAreaT) ? `${fmtNum(r.snsAreaFollowers)} / ${fmtNum(r.snsAreaT)}人` : ''
+  }));
+
+  // 成る活 エリア別（全ストアの全エリアをすべて表示）
+  const naruAreaAll = [];
+  physicalRows.forEach(r => {
+    const areas = getNarukatsuAreas(r.store);
+    const stats = (r.naru && r.naru.areaStats) ? r.naru.areaStats : [];
+    areas.forEach(areaName => {
+      const stObj = stats.find(x => x.area === areaName) || { weekdayAvg: null, weekendAvg: null, totalSum: 0 };
+      const tObj = r.naruTAreas[areaName] || {};
+      const wT = (tObj.weekday !== undefined && tObj.weekday !== '') ? Number(tObj.weekday) : null;
+      const eT = (tObj.weekend !== undefined && tObj.weekend !== '') ? Number(tObj.weekend) : null;
+      const wRate = (stObj.weekdayAvg !== null && wT && wT > 0) ? Math.round((stObj.weekdayAvg / wT) * 100) : null;
+      const eRate = (stObj.weekendAvg !== null && eT && eT > 0) ? Math.round((stObj.weekendAvg / eT) * 100) : null;
+      naruAreaAll.push({
+        store: r.store,
+        area: areaName,
+        color: r.color,
+        weekdayAvg: stObj.weekdayAvg,
+        weekdayT: wT,
+        weekdayRate: wRate,
+        weekendAvg: stObj.weekendAvg,
+        weekendT: eT,
+        weekendRate: eRate,
+        totalSum: stObj.totalSum || 0
+      });
+    });
+  });
+
+  const naruWeekdayEntries = naruAreaAll.map(a => ({
+    label: a.area,
+    subLabel: a.store,
+    color: a.color,
+    value: a.weekdayAvg !== null ? Number(a.weekdayAvg.toFixed(1)) : null,
+    valSub: a.weekdayT !== null ? `(目標 ${a.weekdayT}人)` : '',
+    rate: a.weekdayRate,
+    rateSub: (a.weekdayAvg !== null && a.weekdayT) ? `${a.weekdayAvg.toFixed(1)} / ${a.weekdayT}人` : ''
+  }));
+
+  const naruWeekendEntries = naruAreaAll.map(a => ({
+    label: a.area,
+    subLabel: a.store,
+    color: a.color,
+    value: a.weekendAvg !== null ? Number(a.weekendAvg.toFixed(1)) : null,
+    valSub: a.weekendT !== null ? `(目標 ${a.weekendT}人)` : '',
+    rate: a.weekendRate,
+    rateSub: (a.weekendAvg !== null && a.weekendT) ? `${a.weekendAvg.toFixed(1)} / ${a.weekendT}人` : ''
+  }));
+
+  const naruAreaSectionHtml = `
+    <article class="cat-card">
+      <header class="cat-header"><h2 class="cat-title">成る活 エリア別参加人数 比較（全エリア表示）</h2></header>
+      <div class="cat-body">
+        <div class="cmp-dual-grid">
+          ${buildCompareBarChartBox('平日（火水木）平均人数（全エリア）', '実数比較', naruWeekdayEntries, false, v => `${Number(v).toFixed(1)}人`)}
+          ${buildCompareBarChartBox('平日（火水木）目標達成率（全エリア）', '目標100%ライン基準', naruWeekdayEntries, true, v => `${v}%`)}
+        </div>
+        <div class="cmp-dual-grid">
+          ${buildCompareBarChartBox('土日 平均人数（全エリア）', '実数比較', naruWeekendEntries, false, v => `${Number(v).toFixed(1)}人`)}
+          ${buildCompareBarChartBox('土日 目標達成率（全エリア）', '目標100%ライン基準', naruWeekendEntries, true, v => `${v}%`)}
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ストア</th>
+                <th>エリア</th>
+                <th class="num">平日目標</th>
+                <th class="num">平日平均</th>
+                <th class="num">平日達成率</th>
+                <th class="num">土日目標</th>
+                <th class="num">土日平均</th>
+                <th class="num">土日達成率</th>
+                <th class="num">延べ人数</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${naruAreaAll.map(a => `
+                <tr>
+                  <td style="white-space:nowrap;"><span class="cmp-color-dot" style="background:${escHtml(a.color)};margin-right:6px;"></span>${escHtml(a.store)}</td>
+                  <td><strong>${escHtml(a.area)}</strong></td>
+                  <td class="num">${a.weekdayT !== null ? a.weekdayT + '人' : '-'}</td>
+                  <td class="num"><strong>${a.weekdayAvg !== null ? a.weekdayAvg.toFixed(1) + '人' : '-'}</strong></td>
+                  <td class="num">${a.weekdayRate !== null ? a.weekdayRate + '%' : '-'}</td>
+                  <td class="num">${a.weekendT !== null ? a.weekendT + '人' : '-'}</td>
+                  <td class="num"><strong>${a.weekendAvg !== null ? a.weekendAvg.toFixed(1) + '人' : '-'}</strong></td>
+                  <td class="num">${a.weekendRate !== null ? a.weekendRate + '%' : '-'}</td>
+                  <td class="num">${fmtNum(a.totalSum)}人</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
+  `;
+
+  el.innerHTML = [
+    legendHtml,
+    mainTableHtml,
+    buildCompareDualSection('売上 比較', salesEntries, fmtYen),
+    buildCompareDualSection('月の現預金（発注差引後）比較', cashEntries, fmtYen, '月次基準現預金 − 当月発注額', '一律目標1,000万円に対する達成率'),
+    buildCompareDualSection('在庫金額 比較', invEntries, fmtYen, '最新在庫金額', '在庫目標に対する比率'),
+    buildCompareDualSection('SNS 総フォロワー数 比較', snsFollowerEntries, v => `${fmtNum(v)}人`),
+    buildCompareDualSection('SNS エリアフォロワー数 比較', snsAreaEntries, v => `${fmtNum(v)}人`),
+    naruAreaSectionHtml,
+    buildCompareDualSection('行コール実施人数 比較', callEntries, v => `${fmtNum(v)}人`),
+    buildCompareDualSection('個別モノレコ金額 比較', monoEntries, fmtYen),
+    buildCompareDualSection('納車納品金額 比較', delivEntries, fmtYen)
+  ].join('');
 }
 
 /* =========================================================
- * タブ6：年間レビュー
+ * タブ5.5：スタッフ比較（週・月・年／売上・行コール実施数・レコメンド実施数）
+ * ========================================================= */
+async function loadStaffCompareTab() {
+  const mode = state.staffComparePeriod;
+  const periodKey = mode === 'week'
+    ? state.staffCompareWeekKey
+    : (mode === 'month' ? state.staffCompareMonthKey : state.staffCompareYear);
+
+  if (mode === 'week') {
+    renderDateControls('staffCompareDateControls', 'week', state.staffCompareWeekKey, (val) => {
+      state.staffCompareWeekKey = val;
+      loadStaffCompareTab();
+    });
+    document.getElementById('staffCompareMetaBar').innerHTML = `<span>スタッフ週次比較（金〜木）：<strong>${escHtml(getWeekRangeLabel(state.staffCompareWeekKey))}</strong></span>`;
+  } else if (mode === 'month') {
+    renderDateControls('staffCompareDateControls', 'month', state.staffCompareMonthKey, (val) => {
+      state.staffCompareMonthKey = val;
+      loadStaffCompareTab();
+    });
+    const mEnd = getMonthEndDate(state.staffCompareMonthKey);
+    document.getElementById('staffCompareMetaBar').innerHTML = `<span>スタッフ月次比較（1日〜${Number(mEnd.slice(8, 10))}日締め）：<strong>${escHtml(state.staffCompareMonthKey)}</strong></span>`;
+  } else {
+    renderDateControls('staffCompareDateControls', 'year', state.staffCompareYear, (val) => {
+      state.staffCompareYear = val;
+      loadStaffCompareTab();
+    });
+    document.getElementById('staffCompareMetaBar').innerHTML = `<span>スタッフ年間比較（1/1〜12/31）：<strong>${escHtml(state.staffCompareYear)}年</strong></span>`;
+  }
+
+  showLoading('スタッフ比較データを集計中...');
+  try {
+    const res = await apiCall('getStaffCompareReport', { period_type: mode, period_key: periodKey });
+    renderStaffCompareReport(res.stores || [], res.actuals || [], res.targets || [], mode);
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
+function renderStaffCompareReport(stores, actuals, targets, mode) {
+  const el = document.getElementById('staffCompareContainer');
+
+  // ストア所属順にスタッフ一覧を構築（フクイ→イシカワ→タカオカ→ウェブ）
+  const staffList = [];
+  const staffStoreMap = {};
+  stores.forEach(st => {
+    const members = getStoreStaffs(st);
+    members.forEach(name => {
+      if (!staffStoreMap[name]) {
+        staffStoreMap[name] = st;
+        staffList.push(name);
+      }
+    });
+  });
+
+  // 期間内に実績・目標がある未登録スタッフがいれば末尾に追加
+  const addExtraStaff = (name, st) => {
+    const clean = String(name || '').trim();
+    if (!clean || clean === 'STORE') return;
+    if (!staffStoreMap[clean]) {
+      staffStoreMap[clean] = st || '';
+      staffList.push(clean);
+    }
+  };
+  actuals.forEach(r => { if (r.staff) addExtraStaff(r.staff, r.store); });
+  targets.forEach(t => { if (t.staff) addExtraStaff(t.staff, t.store); });
+
+  // レコメンド実施数（個別モノレコ＋個別コトレコの明細行からスタッフ名で集計）
+  const recActualMap = {}; // { staff: { monoCount, monoAmount, kotoCount } }
+  const ensureRec = (name, st) => {
+    addExtraStaff(name, st);
+    if (!recActualMap[name]) recActualMap[name] = { monoCount: 0, monoAmount: 0, kotoCount: 0 };
+    return recActualMap[name];
+  };
+
+  actuals.forEach(r => {
+    if (r.staff || !r.detail_value) return;
+    if (r.item_id === 'mono_kobetsu_content' || r.item_id === 'koto_kobetsu_content') {
+      const arr = parseJsonSafe(r.detail_value, []);
+      if (!Array.isArray(arr)) return;
+      arr.forEach(row => {
+        const stName = String((row && row.staff) || '').trim();
+        if (!stName) return;
+        const bucket = ensureRec(stName, r.store);
+        if (r.item_id === 'mono_kobetsu_content') {
+          bucket.monoCount += 1;
+          bucket.monoAmount += Number(row.amount) || 0;
+        } else {
+          bucket.kotoCount += 1;
+        }
+      });
+    }
+  });
+
+  // レコメンド目標件数（t_mono_kobetsu / t_koto_kobetsu の detail_json 内のスタッフ指定行から集計）
+  const recTargetMap = {}; // { staff: count }
+  targets.forEach(t => {
+    if (t.staff || !t.detail_json) return;
+    if (t.target_id === 't_mono_kobetsu' || t.target_id === 't_koto_kobetsu') {
+      const arr = parseJsonSafe(t.detail_json, []);
+      if (!Array.isArray(arr)) return;
+      arr.forEach(row => {
+        const stName = String((row && row.staff) || '').trim();
+        if (!stName) return;
+        addExtraStaff(stName, t.store);
+        recTargetMap[stName] = (recTargetMap[stName] || 0) + 1;
+      });
+    }
+  });
+
+  const rows = staffList.map(stName => {
+    const store = staffStoreMap[stName] || '';
+    const color = getStaffColor(stName, store);
+
+    // 売上（実績・目標）
+    const sales = actuals
+      .filter(r => r.item_id === 'sales_total' && r.staff === stName && r.num_value !== '')
+      .reduce((s, r) => s + (Number(r.num_value) || 0), 0);
+    const salesTRows = targets.filter(t => t.target_id === 't_sales_total' && t.staff === stName && t.total_number !== '' && t.total_number !== null);
+    const salesT = salesTRows.length ? salesTRows.reduce((s, t) => s + (Number(t.total_number) || 0), 0) : null;
+    const salesRate = (salesT && salesT > 0) ? Math.round((sales / salesT) * 100) : null;
+
+    // 行コール実施数（実績・目標）
+    const callCount = actuals
+      .filter(r => r.item_id === 'call_count' && r.staff === stName && r.num_value !== '')
+      .reduce((s, r) => s + (Number(r.num_value) || 0), 0);
+    const callTRows = targets.filter(t => t.target_id === 't_call_count' && t.staff === stName && t.total_number !== '' && t.total_number !== null);
+    const callT = callTRows.length ? callTRows.reduce((s, t) => s + (Number(t.total_number) || 0), 0) : null;
+    const callRate = (callT && callT > 0) ? Math.round((callCount / callT) * 100) : null;
+
+    // レコメンド実施数（実績・目標）
+    const recObj = recActualMap[stName] || { monoCount: 0, monoAmount: 0, kotoCount: 0 };
+    const recTotal = recObj.monoCount + recObj.kotoCount;
+    const recT = recTargetMap[stName] ? recTargetMap[stName] : null;
+    const recRate = (recT && recT > 0) ? Math.round((recTotal / recT) * 100) : null;
+
+    return {
+      staff: stName,
+      store,
+      color,
+      sales,
+      salesT,
+      salesRate,
+      callCount,
+      callT,
+      callRate,
+      recTotal,
+      recMonoCount: recObj.monoCount,
+      recMonoAmount: recObj.monoAmount,
+      recKotoCount: recObj.kotoCount,
+      recT,
+      recRate
+    };
+  });
+
+  const totSales = rows.reduce((s, r) => s + r.sales, 0);
+  const totSalesT = rows.reduce((s, r) => s + (r.salesT || 0), 0);
+  const totCall = rows.reduce((s, r) => s + r.callCount, 0);
+  const totCallT = rows.reduce((s, r) => s + (r.callT || 0), 0);
+  const totRec = rows.reduce((s, r) => s + r.recTotal, 0);
+  const totRecT = rows.reduce((s, r) => s + (r.recT || 0), 0);
+
+  const legendHtml = `
+    <div class="cmp-legend-row">
+      <span style="color:var(--text-muted);font-size:11px;">スタッフカラー（所属ストア準拠）：</span>
+      ${rows.map(r => `<span class="cmp-legend-item"><span class="cmp-color-dot" style="background:${escHtml(r.color)};"></span>${escHtml(r.staff)}<span class="cmp-store-tag">${escHtml(r.store)}</span></span>`).join('')}
+    </div>
+  `;
+
+  const tableHtml = `
+    <article class="cat-card">
+      <header class="cat-header"><h2 class="cat-title">スタッフ別 主要KPI 比較一覧</h2></header>
+      <div class="cat-body">
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>スタッフ</th>
+                <th>所属</th>
+                <th class="num">売上目標</th>
+                <th class="num">売上実績</th>
+                <th class="num">売上達成率</th>
+                <th class="num">行コール目標</th>
+                <th class="num">行コール実績</th>
+                <th class="num">行コール達成率</th>
+                <th class="num">レコメンド目標</th>
+                <th class="num">レコメンド実績<br><span style="font-size:10px;">(モノ / コト)</span></th>
+                <th class="num">レコメンド達成率</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(r => `
+                <tr>
+                  <td style="white-space:nowrap;"><span class="cmp-color-dot" style="background:${escHtml(r.color)};margin-right:6px;"></span><strong>${escHtml(r.staff)}</strong></td>
+                  <td style="white-space:nowrap;">${escHtml(r.store)}</td>
+                  <td class="num">${r.salesT !== null ? fmtYen(r.salesT) : '-'}</td>
+                  <td class="num"><strong>${fmtYen(r.sales)}</strong></td>
+                  <td class="num">${r.salesRate !== null ? r.salesRate + '%' : '-'}</td>
+                  <td class="num">${r.callT !== null ? fmtNum(r.callT) + '人' : '-'}</td>
+                  <td class="num"><strong>${fmtNum(r.callCount)}人</strong></td>
+                  <td class="num">${r.callRate !== null ? r.callRate + '%' : '-'}</td>
+                  <td class="num">${r.recT !== null ? fmtNum(r.recT) + '件' : '-'}</td>
+                  <td class="num"><strong>${fmtNum(r.recTotal)}件</strong><div style="font-size:10px;color:var(--text-light);">モノ${r.recMonoCount} / コト${r.recKotoCount}${r.recMonoAmount ? ` (${fmtManYenShort(r.recMonoAmount)})` : ''}</div></td>
+                  <td class="num">${r.recRate !== null ? r.recRate + '%' : '-'}</td>
+                </tr>
+              `).join('')}
+              <tr class="total-row">
+                <td colspan="2">スタッフ合計</td>
+                <td class="num">${totSalesT ? fmtYen(totSalesT) : '-'}</td>
+                <td class="num">${fmtYen(totSales)}</td>
+                <td class="num">${totSalesT ? Math.round((totSales / totSalesT) * 100) + '%' : '-'}</td>
+                <td class="num">${totCallT ? fmtNum(totCallT) + '人' : '-'}</td>
+                <td class="num">${fmtNum(totCall)}人</td>
+                <td class="num">${totCallT ? Math.round((totCall / totCallT) * 100) + '%' : '-'}</td>
+                <td class="num">${totRecT ? fmtNum(totRecT) + '件' : '-'}</td>
+                <td class="num">${fmtNum(totRec)}件</td>
+                <td class="num">${totRecT ? Math.round((totRec / totRecT) * 100) + '%' : '-'}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
+  `;
+
+  const salesEntries = rows.map(r => ({
+    label: r.staff,
+    subLabel: r.store,
+    color: r.color,
+    value: r.sales,
+    valSub: r.salesT ? `(目標 ${fmtManYenShort(r.salesT)})` : '',
+    rate: r.salesRate,
+    rateSub: r.salesT ? `${fmtManYenShort(r.sales)} / ${fmtManYenShort(r.salesT)}` : ''
+  }));
+
+  const callEntries = rows.map(r => ({
+    label: r.staff,
+    subLabel: r.store,
+    color: r.color,
+    value: r.callCount,
+    valSub: r.callT ? `(目標 ${fmtNum(r.callT)}人)` : '',
+    rate: r.callRate,
+    rateSub: r.callT ? `${fmtNum(r.callCount)} / ${fmtNum(r.callT)}人` : ''
+  }));
+
+  const recEntries = rows.map(r => ({
+    label: r.staff,
+    subLabel: r.store,
+    color: r.color,
+    value: r.recTotal,
+    valSub: `(モノ${r.recMonoCount} / コト${r.recKotoCount})`,
+    rate: r.recRate,
+    rateSub: r.recT ? `${r.recTotal} / ${r.recT}件` : ''
+  }));
+
+  el.innerHTML = [
+    legendHtml,
+    tableHtml,
+    buildCompareDualSection('スタッフ別 売上 比較', salesEntries, fmtYen),
+    buildCompareDualSection('スタッフ別 行コール実施数 比較', callEntries, v => `${fmtNum(v)}人`),
+    buildCompareDualSection('スタッフ別 レコメンド実施数 比較', recEntries, v => `${fmtNum(v)}件`, '個別モノレコ＋個別コトレコ 合計件数', '目標設定（スタッフ指定行）に対する達成率')
+  ].join('');
+}
+
+/* =========================================================
+ * タブ6：年間レビュー（各月1日〜末日締め・ストアカラー連動）
  * ========================================================= */
 async function loadAnnualTab() {
   document.getElementById('annualMetaBar').innerHTML = `
-    <span>対象年：<strong>${escHtml(state.annualYear)}年</strong></span>
+    <span>対象年：<strong>${escHtml(state.annualYear)}年（各月1日〜末日締め）</strong></span>
     <span>表示対象：<strong>${state.annualStore === 'ALL' ? '全ストア合計' : escHtml(state.annualStore)}</strong></span>
   `;
   showLoading('年間データを集計中...');
@@ -4485,10 +5589,20 @@ async function loadAnnualTab() {
 
 function renderAnnualReport(year, actuals, targets) {
   const el = document.getElementById('annualContainer');
+  const barColor = state.annualStore === 'ALL' ? '#0f766e' : getStoreColor(state.annualStore);
   const months = [];
+
   for (let m = 1; m <= 12; m++) {
     const ym = `${year}-${pad2(m)}`;
-    const mAct = actuals.filter(r => r.year_month === ym && !r.staff);
+    const mStart = `${ym}-01`;
+    const mEnd = getMonthEndDate(ym);
+    const mAct = actuals.filter(r => {
+      if (r.staff) return false;
+      if (r.period_type === 'day' && r.target_date) {
+        return r.target_date >= mStart && r.target_date <= mEnd;
+      }
+      return r.year_month === ym;
+    });
     const mTgt = targets.filter(t => t.period_key === ym && !t.staff);
     const sales = mAct.filter(r => r.item_id === 'sales_total').reduce((s, r) => s + (Number(r.num_value) || 0), 0);
     const salesTRows = mTgt.filter(t => t.target_id === 't_sales_total');
@@ -4515,7 +5629,7 @@ function renderAnnualReport(year, actuals, targets) {
     const hA = Math.round((x.sales / maxSales) * chartH);
     return `
       <rect x="${gx + 6}" y="${18 + chartH - hT}" width="${slotW * 0.36}" height="${hT}" fill="#cbd5e1" rx="3"></rect>
-      <rect x="${gx + 6 + slotW * 0.4}" y="${18 + chartH - hA}" width="${slotW * 0.36}" height="${hA}" fill="#0f766e" rx="3"></rect>
+      <rect x="${gx + 6 + slotW * 0.4}" y="${18 + chartH - hA}" width="${slotW * 0.36}" height="${hA}" fill="${escHtml(barColor)}" rx="3"></rect>
       <text x="${gx + slotW / 2}" y="${svgH - 8}" text-anchor="middle" font-size="11" fill="#475569">${x.m}月</text>
     `;
   }).join('');
@@ -4525,7 +5639,7 @@ function renderAnnualReport(year, actuals, targets) {
 
   el.innerHTML = `
     <article class="cat-card">
-      <header class="cat-header"><h2 class="cat-title">${escHtml(year)}年 月別売上推移（灰：目標 ／ 緑：実績）</h2></header>
+      <header class="cat-header"><h2 class="cat-title">${escHtml(year)}年 月別売上推移（灰：目標 ／ 色：実績）</h2></header>
       <div class="cat-body">
         <div class="chart-wrap">
           <svg viewBox="0 0 ${svgW} ${svgH}" width="100%" style="max-width:760px;min-width:460px;display:block;margin:0 auto;">

@@ -888,3 +888,301 @@ textarea { min-height: 70px; resize: vertical; }
   margin-top: 8px;
   font-size: 12px;
 }
+
+
+/* v2.6: 現預金残高（発注差引後）＆ 目標1,000万円 横棒グラフ */
+.cash-chart-card {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  margin: 8px 0 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+.cash-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.cash-chart-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--navy);
+}
+.cash-chart-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.cash-metric-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
+  padding: 7px 10px;
+}
+.cash-metric-box.highlight {
+  background: var(--teal-bg);
+  border-color: var(--teal-border);
+}
+.cash-metric-box.danger {
+  background: var(--danger-bg);
+  border-color: #fecaca;
+}
+.cash-metric-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-light);
+}
+.cash-metric-val {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--navy);
+  margin-top: 2px;
+}
+.cash-metric-val.neg { color: var(--danger); }
+.cash-metric-val.pos { color: var(--ok); }
+.cash-metric-val.teal { color: var(--teal); }
+.cash-metric-val.warn { color: var(--warn); }
+.cash-metric-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.cash-hbar-wrap {
+  position: relative;
+  padding: 22px 0 6px;
+}
+.cash-hbar-target-label {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 800;
+  color: #dc2626;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  z-index: 3;
+}
+.cash-hbar-rows {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cash-hbar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cash-hbar-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 12px;
+  gap: 8px;
+}
+.cash-hbar-name {
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.cash-hbar-num {
+  font-weight: 800;
+  color: var(--navy);
+  white-space: nowrap;
+}
+.cash-hbar-track {
+  position: relative;
+  width: 100%;
+  height: 22px;
+  background: #e2e8f0;
+  border-radius: 6px;
+  overflow: visible;
+}
+.cash-hbar-fill {
+  height: 100%;
+  border-radius: 6px;
+  transition: width 0.25s ease;
+  min-width: 0;
+}
+.cash-hbar-fill.base { background: #64748b; }
+.cash-hbar-fill.used { background: #d97706; }
+.cash-hbar-fill.rem-ok { background: #15803d; }
+.cash-hbar-fill.rem-teal { background: #0f766e; }
+.cash-hbar-fill.rem-warn { background: #d97706; }
+.cash-hbar-fill.rem-danger { background: #dc2626; }
+.cash-hbar-target-line {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 0;
+  border-left: 2px dashed #dc2626;
+  z-index: 2;
+  pointer-events: none;
+}
+.cash-hbar-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--text-light);
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-light);
+}
+.cash-hbar-note {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-light);
+}
+
+
+/* v2.7: ストア比較・スタッフ比較 棒グラフ＆達成率チャート */
+.cmp-dual-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 14px;
+}
+.cmp-chart-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+.cmp-chart-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--navy);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cmp-chart-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-light);
+}
+.cmp-bars {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.cmp-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cmp-bar-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.cmp-bar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--navy);
+  min-width: 0;
+}
+.cmp-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+.cmp-store-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-light);
+  background: #fff;
+  border: 1px solid var(--border-light);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.cmp-bar-val {
+  font-weight: 800;
+  color: var(--navy);
+  white-space: nowrap;
+  font-size: 12px;
+}
+.cmp-bar-val small {
+  font-weight: 600;
+  color: var(--text-light);
+  font-size: 10px;
+}
+.cmp-bar-track {
+  position: relative;
+  width: 100%;
+  height: 18px;
+  background: #e2e8f0;
+  border-radius: 5px;
+  overflow: visible;
+}
+.cmp-bar-fill {
+  height: 100%;
+  border-radius: 5px;
+  transition: width 0.25s ease;
+  min-width: 0;
+}
+.cmp-ref-line {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 0;
+  border-left: 2px dashed #dc2626;
+  z-index: 2;
+  pointer-events: none;
+}
+.cmp-ref-header {
+  position: relative;
+  height: 18px;
+  margin-bottom: 4px;
+}
+.cmp-ref-tag {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 800;
+  color: #dc2626;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 4px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+.cmp-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 700;
+}
+.cmp-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.bottom-nav button {
+  padding: 9px 2px;
+  font-size: 10.5px;
+}
